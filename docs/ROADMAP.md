@@ -16,12 +16,14 @@
 
 ## Phase 2 — capabilities
 - [x] Shizuku Binder connection and permission state via official API (device validation pending)
-- [ ] Root backend detection (no commands until user enables)
+- [x] Explicit read-only Root identity probe (fixed `su -c id`, user-triggered; device validation pending)
+- [ ] Persistent Root backend adapter (no privileged operations enabled)
 - [ ] Non-Root capability matrix
 - [ ] Diagnostics and export
 
 ## Phase 3 — game experience
 - [ ] Installed-game discovery with user-visible selection
+- [x] Global Balanced / Gaming / Power Saver profile selection and policy preview
 - [ ] Per-game profiles
 - [ ] Session history and measured telemetry
 - [ ] Floating HUD with explicit overlay permission
