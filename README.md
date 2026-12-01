@@ -24,3 +24,12 @@ Open in Android Studio (JDK 17 recommended), sync Gradle, then run `:app:assembl
 - Kotlin: 2.0.21
 
 See `LICENSES/README.md` for third-party license notes. This scaffold's original files are offered under MIT; upstream source code is not relicensed.
+
+
+## Current integrations
+
+- **Shizuku:** official API 13.1.5, Binder lifecycle, permission status and explicit user-triggered permission request. No shell commands are executed.
+- **Stellar-inspired Rust engine:** deterministic policy evaluation is connected to Android battery, Battery Saver, thermal and access-state inputs through JNI. It only returns recommendations.
+- **Native builds:** GitHub Actions builds Rust JNI libraries for Android ABIs before assembling the debug APK.
+
+See [Shizuku and JNI integration](docs/SHIZUKU_AND_JNI.md), [Stellar policy engine](docs/STELLAR_POLICY_ENGINE.md), and [upstream integration audit](docs/UPSTREAM_INTEGRATION.md). Device-side validation and CI success are still pending.
