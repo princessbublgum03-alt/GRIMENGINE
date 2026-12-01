@@ -189,7 +189,7 @@ mod tests {
 #[no_mangle]
 pub extern "system" fn Java_com_grimengine_app_engine_RustPolicyBridge_nativeEvaluate(
     mut env: jni::JNIEnv,
-    _class: jni::objects::JClass,
+    _this: jni::objects::JObject,
     requested_profile: jni::sys::jint,
     access_mode: jni::sys::jint,
     backend_authorized: jni::sys::jboolean,
@@ -197,8 +197,6 @@ pub extern "system" fn Java_com_grimengine_app_engine_RustPolicyBridge_nativeEva
     battery_saver_enabled: jni::sys::jboolean,
     thermal_level: jni::sys::jint,
 ) -> jni::sys::jstring {
-    use jni::objects::JClass;
-
     let profile = match requested_profile {
         1 => Profile::Gaming,
         2 => Profile::PowerSaver,
