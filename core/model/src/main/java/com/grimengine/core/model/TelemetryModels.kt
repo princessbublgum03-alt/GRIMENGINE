@@ -18,8 +18,13 @@ data class Reading<T>(
 }
 
 data class DeviceSnapshot(
+    val deviceName: String,
+    val androidVersion: String,
+    val batteryLevel: Reading<Int>,
+    val temperature: Reading<String>,
+    val thermalStatus: Reading<String>,
+    val refreshRate: Reading<String>,
     val fps: Reading<Int>,
     val cpu: Reading<String>,
-    val temperature: Reading<String>,
     val sourceLabel: String
 )
