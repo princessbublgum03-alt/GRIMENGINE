@@ -1,6 +1,7 @@
 package com.grimengine.app
 
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
+import com.grimengine.app.engine.RustPolicyBridge
 import com.grimengine.core.model.DeviceSnapshot
 import com.grimengine.core.telemetry.AndroidTelemetryProvider
 import kotlinx.coroutines.delay
@@ -47,10 +49,12 @@ class MainActivity : ComponentActivity() {
         shizukuAccessController = ShizukuAccessController { shizukuState.value = it }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
+            var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(5_000)
                     snapshot = telemetry.snapshot()
+                    batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 }
             }
             MaterialTheme(colorScheme = darkColorScheme(
@@ -60,6 +64,7 @@ class MainActivity : ComponentActivity() {
                 Dashboard(
                     data = snapshot,
                     shizuku = shizukuState.value,
+                    batterySaverEnabled = batterySaverEnabled,
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() }
                 )
             }
@@ -81,8 +86,41 @@ class MainActivity : ComponentActivity() {
 private fun Dashboard(
     data: DeviceSnapshot,
     shizuku: ShizukuAccessState,
+    batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit
 ) {
+    val thermalLevel = when (data.thermalStatus.value?.uppercase()) {
+        "NORMAL" -> RustPolicyBridge.ThermalLevel.NOMINAL
+        "LIGHT" -> RustPolicyBridge.ThermalLevel.LIGHT
+        "MODERATE" -> RustPolicyBridge.ThermalLevel.MODERATE
+        "SEVERE" -> RustPolicyBridge.ThermalLevel.SEVERE
+        "CRITICAL" -> RustPolicyBridge.ThermalLevel.CRITICAL
+        "EMERGENCY" -> RustPolicyBridge.ThermalLevel.EMERGENCY
+        "SHUTDOWN" -> RustPolicyBridge.ThermalLevel.SHUTDOWN
+        else -> RustPolicyBridge.ThermalLevel.UNKNOWN
+    }
+    val accessMode = when {
+        shizuku.permissionGranted && shizuku.serverUid == 0 -> RustPolicyBridge.AccessMode.ROOT
+        shizuku.permissionGranted -> RustPolicyBridge.AccessMode.SHIZUKU
+        else -> RustPolicyBridge.AccessMode.NON_ROOT
+    }
+    val policyDecision = remember(
+        data.batteryLevel.value,
+        data.thermalStatus.value,
+        shizuku.permissionGranted,
+        shizuku.serverUid,
+        batterySaverEnabled
+    ) {
+        RustPolicyBridge.evaluate(
+            requestedProfile = RustPolicyBridge.Profile.BALANCED,
+            accessMode = accessMode,
+            backendAuthorized = shizuku.permissionGranted,
+            batteryPercent = data.batteryLevel.value,
+            batterySaverEnabled = batterySaverEnabled,
+            thermalLevel = thermalLevel
+        )
+    }
+
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -161,13 +199,44 @@ private fun Dashboard(
                 )
             }
 
-            Section("04", "CONTROL MODULES")
+            Section("04", "STELLAR POLICY ENGINE")
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (RustPolicyBridge.nativeAvailable && policyDecision != null) "NATIVE POLICY CORE ONLINE" else "NATIVE POLICY CORE UNAVAILABLE",
+                    color = if (RustPolicyBridge.nativeAvailable && policyDecision != null) Brass else Red,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    policyDecision?.let { "RECOMMENDED PROFILE: ${it.recommendedProfile.name}" } ?: "Rust library is not packaged for this device ABI.",
+                    color = Primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    policyDecision?.let {
+                        if (it.performanceIncreasesAllowed) "Performance-increasing actions: policy gate open"
+                        else "Performance-increasing actions: blocked by current safety inputs"
+                    } ?: "Policy evaluation is unavailable; no recommendation is fabricated.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
+                )
+                Text(
+                    "Recommendation only. No kernel, governor, display or system setting is changed.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
+                )
+            }
+
+            Section("05", "CONTROL MODULES")
             Module("Game profiles", "Per-game configuration", "PLANNED")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("05", "EXECUTION POLICY")
+            Section("06", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
