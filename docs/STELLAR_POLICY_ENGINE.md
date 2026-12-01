@@ -1,0 +1,79 @@
+# Stellar-inspired performance policy engine
+
+## Why Stellar remains a core influence
+
+GRIMENGINE keeps the Stellar Tweaks direction central: performance and energy management should be a deterministic policy/orchestration layer, separate from Android-specific privileged operations.
+
+The reviewed Stellar Tweaks repository advertises:
+- workload-aware performance profiles (Gaming, Balanced, Powersaver);
+- thermal, battery and energy-aware decisions;
+- CPU/GPU scheduling and device-specific adapters;
+- display refresh-rate coordination;
+- a separation between its policy/UI and low-level Android integration.
+
+The inspected repository root exposed its README, Apache-2.0 LICENSE and screenshots, but no Rust source tree to port. GRIMENGINE therefore implements its own policy core from these high-level requirements; it does not copy Stellar source code. If Stellar source modules are added later, preserve the Apache-2.0 license and all applicable notices, and mark modified files.
+
+## Current Rust policy core
+
+Location: `engine/rust/`
+
+The core currently accepts:
+- requested profile: Gaming, Balanced or PowerSaver;
+- access mode: NonRoot, Shizuku or Root;
+- explicit backend-authorized flag;
+- optional battery percentage and Android Battery Saver state;
+- thermal level.
+
+It returns a deterministic recommendation, a reason code, a conservative performance-increase gate and whether a privileged adapter may be considered.
+
+### Safety behavior
+
+- Moderate or higher thermal pressure blocks performance-increasing actions.
+- Severe thermal pressure downgrades a Gaming request to Balanced.
+- Critical / emergency / shutdown thermal states recommend PowerSaver.
+- Battery Saver recommends PowerSaver.
+- Battery at or below 10% recommends PowerSaver; at or below 20% blocks performance increases and downgrades Gaming to Balanced.
+- NonRoot or an unauthorized backend never counts as privileged access.
+- Every future mutation requires a separate user confirmation.
+- The policy engine contains no hardware writes and does not issue shell commands.
+
+These thresholds are initial conservative policy defaults, not claims about vendor-specific thermal calibration. Device-specific tuning must be based on verified hardware signals and documented safety limits.
+
+## Target architecture
+
+```text
+Android telemetry + user profile
+              |
+              v
+       Rust policy core
+   (pure deterministic decision)
+              |
+              v
+      typed PolicyDecision
+              |
+              v
+     Kotlin capability adapter
+       /       |        \
+   NonRoot   Shizuku    Root
+       \       |        /
+              v
+  preview -> user confirmation
+              |
+              v
+   allow-listed reversible action
+              |
+              v
+     read-back verification
+              |
+       rollback / audit log
+```
+
+The Rust layer must never directly write `/sys`, `/proc`, device nodes, kernel parameters or Android settings. Those operations, if ever supported, belong in explicit Kotlin adapters with device capability checks, a per-operation allow-list, saved original values, read-back verification and rollback.
+
+## Next Stellar-focused milestones
+
+1. Add Kotlin serialization/data-transfer mapping for the Rust policy result.
+2. Feed verified thermal and battery signals into policy evaluation.
+3. Build a read-only hardware capability registry (SoC family, supported interfaces, readable nodes, writable nodes only when audited).
+4. Add per-device profiles only after real hardware validation.
+5. Implement reversible actions one at a time; no thermal bypass, forced charging behavior or automatic governor writes.

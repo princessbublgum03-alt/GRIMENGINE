@@ -43,3 +43,15 @@ jobs:
           name: grimengine-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  rust-policy-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run policy safety tests
+        run: cargo test --manifest-path engine/rust/Cargo.toml
