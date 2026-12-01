@@ -67,6 +67,7 @@ pub struct PolicyDecision {
 
 pub fn evaluate(input: PolicyInput) -> PolicyDecision {
     let thermal_restricts_performance = input.thermal_level >= ThermalLevel::Moderate;
+    let thermal_known = input.thermal_level != ThermalLevel::Unknown;
     let critical_thermal = input.thermal_level >= ThermalLevel::Critical;
     let battery_critically_low = input.battery_percent.is_some_and(|value| value <= 10);
     let low_battery = input.battery_percent.is_some_and(|value| value <= 20);
@@ -97,7 +98,8 @@ pub fn evaluate(input: PolicyInput) -> PolicyDecision {
         recommended_profile,
         reason,
         privileged_adapter_may_be_considered,
-        performance_increases_allowed: !thermal_restricts_performance
+        performance_increases_allowed: thermal_known
+            && !thermal_restricts_performance
             && !low_battery
             && !input.battery_saver_enabled,
         requires_confirmation: true,
@@ -172,6 +174,13 @@ mod tests {
         assert!(result.requires_confirmation);
         assert!(!result.contains_hardware_writes);
         assert!(!result.privileged_adapter_may_be_considered);
+    }
+
+
+    #[test]
+    fn unknown_thermal_signal_blocks_performance_increases() {
+        let result = evaluate(input(Profile::Gaming, ThermalLevel::Unknown, Some(90)));
+        assert!(!result.performance_increases_allowed);
     }
 
     #[test]
