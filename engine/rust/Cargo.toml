@@ -8,3 +8,4 @@ license = "MIT"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+jni = "0.21.1"
