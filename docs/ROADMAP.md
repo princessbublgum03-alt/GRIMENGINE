@@ -19,7 +19,10 @@
 - [x] Explicit read-only Root identity probe (fixed `su -c id`, user-triggered; device validation pending)
 - [ ] Persistent Root backend adapter (no privileged operations enabled)
 - [ ] Non-Root capability matrix
+- [ ] Read-only SurfaceFlinger FPS adapter (FrameX audit)
+- [ ] CPU topology/frequency and per-sensor thermal telemetry (FrameX audit)
 - [ ] Diagnostics and export
+- [ ] Foreground-service HUD with opt-in overlay permission and session lifecycle (FrameX audit)
 
 ## Phase 3 — game experience
 - [ ] Installed-game discovery with user-visible selection
@@ -33,6 +36,7 @@
 - [x] Kotlin-to-Rust JNI policy bridge
 - [x] Battery, Battery Saver, thermal and backend identity mapping into policy inputs
 - [ ] Read-only per-device capability registry
+- [ ] FrameX-derived metric parser tests and explicit unavailable/stale states
 - [ ] Per-device adapter registry
 - [ ] Preview, confirmation, verification, rollback
 - [ ] Thermal and battery safety guardrails
