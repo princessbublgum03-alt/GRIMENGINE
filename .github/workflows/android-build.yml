@@ -39,7 +39,8 @@ jobs:
 
       - name: Build Rust engine for Android ABIs
         run: |
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o app/src/main/jniLibs build --release --manifest-path engine/rust/Cargo.toml
 
       - name: Set up Gradle
