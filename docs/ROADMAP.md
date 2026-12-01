@@ -8,9 +8,10 @@
 - [ ] Validate Gradle build on Android Studio/JDK 17
 
 ## Phase 1 — device truth
-- [ ] Device and Android build information
-- [ ] Battery and thermal readings from supported public APIs
-- [ ] Refresh-rate modes from Display APIs
+- [x] Device and Android build information
+- [x] Battery level and battery-reported temperature from the public battery broadcast
+- [x] Thermal severity from PowerManager on Android 10+
+- [x] Current display refresh rate from Display APIs
 - [ ] Unit tests for source/state mapping
 
 ## Phase 2 — capabilities
