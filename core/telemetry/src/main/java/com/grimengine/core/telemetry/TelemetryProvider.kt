@@ -30,7 +30,7 @@ class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider
         val batteryLevel = batteryIntent?.let { intent ->
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-            if (level >= 0 && scale > 0) {
+            if (level >= 0 && scale > 0 && level <= scale) {
                 Reading(
                     value = (level * 100) / scale,
                     state = ReadingState.OBSERVED,
@@ -43,7 +43,7 @@ class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider
 
         val batteryTemperature = batteryIntent?.let { intent ->
             val raw = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
-            if (raw != Int.MIN_VALUE && raw > 0) {
+            if (raw != Int.MIN_VALUE && raw >= 0) {
                 Reading(
                     value = String.format(Locale.US, "%.1f °C", raw / 10f),
                     state = ReadingState.OBSERVED,
