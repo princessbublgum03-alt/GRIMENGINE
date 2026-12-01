@@ -5,7 +5,7 @@
 - [x] typed telemetry state model
 - [x] safe unavailable-data provider
 - [x] Rust deterministic policy core and safety tests (Stellar-inspired)
-- [ ] Validate Gradle build on Android Studio/JDK 17
+- [ ] Validate Gradle build on Android Studio/JDK 17 and verify NDK/JNI CI artifact
 
 ## Phase 1 — device truth
 - [x] Device and Android build information
@@ -15,7 +15,7 @@
 - [ ] Unit tests for source/state mapping
 
 ## Phase 2 — capabilities
-- [ ] Shizuku connection and permission state
+- [x] Shizuku Binder connection and permission state via official API (device validation pending)
 - [ ] Root backend detection (no commands until user enables)
 - [ ] Non-Root capability matrix
 - [ ] Diagnostics and export
@@ -28,8 +28,8 @@
 
 ## Phase 4 — audited optimization
 - [x] Initial Stellar-inspired Rust policy evaluation (recommendations only; no hardware writes)
-- [ ] Kotlin-to-Rust policy bridge
-- [ ] Verified telemetry input mapping
+- [x] Kotlin-to-Rust JNI policy bridge
+- [x] Battery, Battery Saver, thermal and backend identity mapping into policy inputs
 - [ ] Read-only per-device capability registry
 - [ ] Per-device adapter registry
 - [ ] Preview, confirmation, verification, rollback
