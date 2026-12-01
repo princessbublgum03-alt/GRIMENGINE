@@ -24,12 +24,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.grimengine.app.access.RootAccessController
+import com.grimengine.app.access.RootAccessState
+import com.grimengine.app.access.RootAccessStatus
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.app.engine.RustPolicyBridge
 import com.grimengine.core.model.DeviceSnapshot
 import com.grimengine.core.telemetry.AndroidTelemetryProvider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Bg = Color(0xFF111211)
 private val Panel = Color(0xFF1A1C1A)
@@ -50,6 +54,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
             var requestedProfile by remember { mutableStateOf(RustPolicyBridge.Profile.BALANCED) }
+            val rootAccessController = remember { RootAccessController() }
+            val coroutineScope = rememberCoroutineScope()
+            var rootAccess by remember { mutableStateOf(RootAccessState()) }
+            var rootCheckRunning by remember { mutableStateOf(false) }
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             LaunchedEffect(Unit) {
                 while (true) {
@@ -66,6 +74,17 @@ class MainActivity : ComponentActivity() {
                     data = snapshot,
                     requestedProfile = requestedProfile,
                     onProfileSelected = { requestedProfile = it },
+                    rootAccess = rootAccess,
+                    rootCheckRunning = rootCheckRunning,
+                    onCheckRoot = {
+                        if (!rootCheckRunning) {
+                            coroutineScope.launch {
+                                rootCheckRunning = true
+                                rootAccess = rootAccessController.checkExplicitly()
+                                rootCheckRunning = false
+                            }
+                        }
+                    },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() }
@@ -90,6 +109,9 @@ private fun Dashboard(
     data: DeviceSnapshot,
     requestedProfile: RustPolicyBridge.Profile,
     onProfileSelected: (RustPolicyBridge.Profile) -> Unit,
+    rootAccess: RootAccessState,
+    rootCheckRunning: Boolean,
+    onCheckRoot: () -> Unit,
     shizuku: ShizukuAccessState,
     batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit
@@ -104,8 +126,9 @@ private fun Dashboard(
         "SHUTDOWN" -> RustPolicyBridge.ThermalLevel.SHUTDOWN
         else -> RustPolicyBridge.ThermalLevel.UNKNOWN
     }
+    val rootAvailable = rootAccess.status == RootAccessStatus.AVAILABLE || shizuku.serverUid == 0
     val accessMode = when {
-        shizuku.permissionGranted && shizuku.serverUid == 0 -> RustPolicyBridge.AccessMode.ROOT
+        rootAvailable -> RustPolicyBridge.AccessMode.ROOT
         shizuku.permissionGranted -> RustPolicyBridge.AccessMode.SHIZUKU
         else -> RustPolicyBridge.AccessMode.NON_ROOT
     }
@@ -120,7 +143,7 @@ private fun Dashboard(
         RustPolicyBridge.evaluate(
             requestedProfile = requestedProfile,
             accessMode = accessMode,
-            backendAuthorized = shizuku.permissionGranted,
+            backendAuthorized = rootAvailable || shizuku.permissionGranted,
             batteryPercent = data.batteryLevel.value,
             batterySaverEnabled = batterySaverEnabled,
             thermalLevel = thermalLevel
@@ -180,7 +203,7 @@ private fun Dashboard(
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Tag("NON-ROOT", !shizuku.permissionGranted)
                     Tag("SHIZUKU", shizuku.permissionGranted)
-                    Tag("ROOT", shizuku.serverUid == 0)
+                    Tag("ROOT", rootAvailable)
                 }
                 Button(
                     onClick = onRequestShizukuAccess,
@@ -198,7 +221,27 @@ private fun Dashboard(
                     )
                 }
                 Text(
-                    "Only connection and permission state are checked. No shell command or system change is executed.",
+                    "Only connection and permission state are checked. No Shizuku shell command or system change is executed.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
+                )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                Text("ROOT BACKEND", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(rootAccess.detail, color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+                Button(
+                    onClick = onCheckRoot,
+                    enabled = !rootCheckRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                ) {
+                    Text(
+                        if (rootCheckRunning) "CHECKING ROOT..." else "CHECK ROOT ACCESS",
+                        fontSize = 10.sp,
+                        letterSpacing = .5.sp
+                    )
+                }
+                Text(
+                    "The check runs only after this button is pressed and executes the fixed read-only command: su -c id.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
