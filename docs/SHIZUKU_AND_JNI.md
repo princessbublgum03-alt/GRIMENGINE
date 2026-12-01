@@ -35,3 +35,10 @@ GitHub Actions installs Android NDK 27.2.12479018, builds the Rust `cdylib` for 
 - The CI workflow must pass before the JNI artifacts or APK can be considered verified.
 - Root detection outside a Shizuku server reporting UID 0 is not implemented.
 - No typed privileged operation adapters are enabled yet.
+
+
+## Explicit Root identity probe
+
+The dashboard exposes a user-triggered Root check. It runs only after the user presses the button and executes the fixed read-only command `su -c id`. It validates that the returned identity contains UID 0, enforces an eight-second timeout, and does not accept arbitrary command input. The probe does not modify system settings or persist a privileged shell session.
+
+A failed or unavailable probe is not treated as proof that the device is unrooted; it only reports that Root access could not be confirmed by this check.
