@@ -13,7 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,7 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.grimengine.core.model.DeviceSnapshot
-import com.grimengine.core.telemetry.SafeTelemetryProvider
+import com.grimengine.core.telemetry.AndroidTelemetryProvider
+import kotlinx.coroutines.delay
 
 private val Bg = Color(0xFF111211)
 private val Panel = Color(0xFF1A1C1A)
@@ -35,8 +36,15 @@ private val Brass = Color(0xFFB39A6A)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val snapshot = SafeTelemetryProvider().snapshot()
+        val telemetry = AndroidTelemetryProvider(applicationContext)
         setContent {
+            var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(5_000)
+                    snapshot = telemetry.snapshot()
+                }
+            }
             MaterialTheme(colorScheme = darkColorScheme(
                 background = Bg, surface = Panel, primary = Red,
                 onBackground = Primary, onSurface = Primary
@@ -50,7 +58,7 @@ private fun Dashboard(data: DeviceSnapshot) {
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -59,30 +67,47 @@ private fun Dashboard(data: DeviceSnapshot) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("BUILD 0.1.0", color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Text("LOCAL / SAFE", color = Muted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                    Text("LIVE / READ-ONLY", color = Muted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 }
             }
-            Section("01", "SYSTEM OVERVIEW")
-            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("NO PRIVILEGED BACKEND", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text("Standard Android mode. Root and Shizuku controls remain unavailable until a backend is connected.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+
+            Section("01", "DEVICE")
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(data.deviceName, color = Primary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(data.androidVersion, color = Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+
+            Section("02", "LIVE TELEMETRY")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("BATTERY", data.batteryLevel.display + if (data.batteryLevel.state.name == "OBSERVED") "%" else "", Modifier.weight(1f))
+                Metric("BATTERY TEMP", data.temperature.display, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("THERMAL STATUS", data.thermalStatus.display, Modifier.weight(1f))
+                Metric("DISPLAY RATE", data.refreshRate.display, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("GAME FPS", data.fps.display, Modifier.weight(1f))
+                Metric("CPU LOAD", data.cpu.display, Modifier.weight(1f))
+            }
+            Text("Read-only Android signals refresh every 5 seconds. FPS and CPU remain unavailable until a verified source is implemented.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+
+            Section("03", "ACCESS")
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("STANDARD ANDROID MODE", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Root and Shizuku are not connected. No privileged command is executed.", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Tag("NON-ROOT", true); Tag("SHIZUKU", false); Tag("ROOT", false)
                 }
             }
-            Section("02", "LIVE TELEMETRY")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Metric("FRAME RATE", data.fps.display, Modifier.weight(1f))
-                Metric("CPU", data.cpu.display, Modifier.weight(1f))
-                Metric("THERMAL", data.temperature.display, Modifier.weight(1f))
-            }
-            Text("Unavailable means no verified source is connected. No estimated or placeholder measurements are shown.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
-            Section("03", "CONTROL MODULES")
+
+            Section("04", "CONTROL MODULES")
             Module("Game profiles", "Per-game configuration", "PLANNED")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
-            Section("04", "EXECUTION POLICY")
+
+            Section("05", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -110,8 +135,8 @@ private fun Dashboard(data: DeviceSnapshot) {
 }
 @Composable private fun Metric(label: String, value: String, modifier: Modifier) {
     Column(modifier.background(Panel, RoundedCornerShape(4.dp)).border(1.dp, Line, RoundedCornerShape(4.dp)).padding(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(label, color = Muted, fontSize = 8.sp)
-        Text(value, color = Primary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+        Text(label, color = Muted, fontSize = 8.sp, letterSpacing = .5.sp)
+        Text(value, color = Primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
     }
 }
 @Composable private fun Module(name: String, detail: String, status: String) {
