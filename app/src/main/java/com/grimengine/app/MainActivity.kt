@@ -136,6 +136,7 @@ private fun Dashboard(
         data.batteryLevel.value,
         data.thermalStatus.value,
         requestedProfile,
+        rootAccess.status,
         shizuku.permissionGranted,
         shizuku.serverUid,
         batterySaverEnabled
