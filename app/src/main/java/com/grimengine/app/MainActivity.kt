@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
         shizukuAccessController = ShizukuAccessController { shizukuState.value = it }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
+            var requestedProfile by remember { mutableStateOf(RustPolicyBridge.Profile.BALANCED) }
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             LaunchedEffect(Unit) {
                 while (true) {
@@ -63,6 +64,8 @@ class MainActivity : ComponentActivity() {
             )) {
                 Dashboard(
                     data = snapshot,
+                    requestedProfile = requestedProfile,
+                    onProfileSelected = { requestedProfile = it },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() }
@@ -85,6 +88,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Dashboard(
     data: DeviceSnapshot,
+    requestedProfile: RustPolicyBridge.Profile,
+    onProfileSelected: (RustPolicyBridge.Profile) -> Unit,
     shizuku: ShizukuAccessState,
     batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit
@@ -107,12 +112,13 @@ private fun Dashboard(
     val policyDecision = remember(
         data.batteryLevel.value,
         data.thermalStatus.value,
+        requestedProfile,
         shizuku.permissionGranted,
         shizuku.serverUid,
         batterySaverEnabled
     ) {
         RustPolicyBridge.evaluate(
-            requestedProfile = RustPolicyBridge.Profile.BALANCED,
+            requestedProfile = requestedProfile,
             accessMode = accessMode,
             backendAuthorized = shizuku.permissionGranted,
             batteryPercent = data.batteryLevel.value,
@@ -200,7 +206,19 @@ private fun Dashboard(
             }
 
             Section("04", "STELLAR POLICY ENGINE")
-            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("REQUESTED PROFILE", color = Muted, fontSize = 9.sp, letterSpacing = .8.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProfileButton("BALANCED", requestedProfile == RustPolicyBridge.Profile.BALANCED, Modifier.weight(1f)) {
+                        onProfileSelected(RustPolicyBridge.Profile.BALANCED)
+                    }
+                    ProfileButton("GAMING", requestedProfile == RustPolicyBridge.Profile.GAMING, Modifier.weight(1f)) {
+                        onProfileSelected(RustPolicyBridge.Profile.GAMING)
+                    }
+                    ProfileButton("POWER SAVE", requestedProfile == RustPolicyBridge.Profile.POWER_SAVER, Modifier.weight(1f)) {
+                        onProfileSelected(RustPolicyBridge.Profile.POWER_SAVER)
+                    }
+                }
                 Text(
                     if (RustPolicyBridge.nativeAvailable && policyDecision != null) "NATIVE POLICY CORE ONLINE" else "NATIVE POLICY CORE UNAVAILABLE",
                     color = if (RustPolicyBridge.nativeAvailable && policyDecision != null) Brass else Red,
@@ -215,12 +233,18 @@ private fun Dashboard(
                 )
                 Text(
                     policyDecision?.let {
-                        if (it.performanceIncreasesAllowed) "Performance-increasing actions: policy gate open"
-                        else "Performance-increasing actions: blocked by current safety inputs"
+                        if (it.performanceIncreasesAllowed) "Thermal and battery safety checks permit considering performance increases"
+                        else "Performance increases blocked by current safety inputs"
                     } ?: "Policy evaluation is unavailable; no recommendation is fabricated.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
+                )
+                Text(
+                    policyDecision?.let { "POLICY REASON: ${policyReason(it.reasonCode)}" } ?: "POLICY REASON: UNAVAILABLE",
+                    color = Brass,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace
                 )
                 Text(
                     "Recommendation only. No kernel, governor, display or system setting is changed.",
@@ -244,6 +268,36 @@ private fun Dashboard(
                 Text(data.sourceLabel, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
             }
         }
+    }
+}
+
+private fun policyReason(code: Int): String = when (code) {
+    0 -> "USER SELECTION ACCEPTED"
+    1 -> "BATTERY SAVER ACTIVE"
+    2 -> "BATTERY LOW"
+    3 -> "THERMAL PRESSURE"
+    4 -> "CRITICAL THERMAL PRESSURE"
+    5 -> "PRIVILEGED BACKEND UNAVAILABLE"
+    else -> "UNKNOWN"
+}
+
+@Composable
+private fun ProfileButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) Red else Panel,
+            contentColor = Primary
+        )
+    ) {
+        Text(label, fontSize = 8.sp, maxLines = 1)
     }
 }
 
