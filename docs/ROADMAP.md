@@ -4,7 +4,7 @@
 - [x] Android Compose shell
 - [x] typed telemetry state model
 - [x] safe unavailable-data provider
-- [x] Rust policy skeleton and test
+- [x] Rust deterministic policy core and safety tests (Stellar-inspired)
 - [ ] Validate Gradle build on Android Studio/JDK 17
 
 ## Phase 1 — device truth
@@ -27,7 +27,10 @@
 - [ ] Floating HUD with explicit overlay permission
 
 ## Phase 4 — audited optimization
-- [ ] Stellar engine integration
+- [x] Initial Stellar-inspired Rust policy evaluation (recommendations only; no hardware writes)
+- [ ] Kotlin-to-Rust policy bridge
+- [ ] Verified telemetry input mapping
+- [ ] Read-only per-device capability registry
 - [ ] Per-device adapter registry
 - [ ] Preview, confirmation, verification, rollback
 - [ ] Thermal and battery safety guardrails
