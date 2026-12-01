@@ -32,4 +32,4 @@ See `LICENSES/README.md` for third-party license notes. This scaffold's original
 - **Stellar-inspired Rust engine:** deterministic policy evaluation is connected to Android battery, Battery Saver, thermal and access-state inputs through JNI. It only returns recommendations.
 - **Native builds:** GitHub Actions builds Rust JNI libraries for Android ABIs before assembling the debug APK.
 
-See [Shizuku and JNI integration](docs/SHIZUKU_AND_JNI.md), [Stellar policy engine](docs/STELLAR_POLICY_ENGINE.md), and [upstream integration audit](docs/UPSTREAM_INTEGRATION.md). Device-side validation and CI success are still pending.
+See [Shizuku and JNI integration](docs/SHIZUKU_AND_JNI.md), [Stellar policy engine](docs/STELLAR_POLICY_ENGINE.md), [FrameX integration audit](docs/FRAMEX_INTEGRATION.md), and [upstream integration audit](docs/UPSTREAM_INTEGRATION.md). FrameX is audited as an MIT-licensed source for selective FPS, CPU, thermal diagnostics and HUD integration; its implementation has not yet been ported. Device-side validation and CI success are still pending.
