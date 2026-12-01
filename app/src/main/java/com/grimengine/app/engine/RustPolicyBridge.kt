@@ -63,7 +63,6 @@ object RustPolicyBridge {
         }.getOrNull()
     }
 
-    @JvmStatic
     private external fun nativeEvaluate(
         requestedProfile: Int,
         accessMode: Int,
