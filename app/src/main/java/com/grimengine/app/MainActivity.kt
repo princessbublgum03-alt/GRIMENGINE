@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -21,6 +23,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.grimengine.app.access.ShizukuAccessController
+import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.core.model.DeviceSnapshot
 import com.grimengine.core.telemetry.AndroidTelemetryProvider
 import kotlinx.coroutines.delay
@@ -34,9 +38,13 @@ private val Red = Color(0xFF9B4548)
 private val Brass = Color(0xFFB39A6A)
 
 class MainActivity : ComponentActivity() {
+    private val shizukuState = mutableStateOf(ShizukuAccessState())
+    private lateinit var shizukuAccessController: ShizukuAccessController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val telemetry = AndroidTelemetryProvider(applicationContext)
+        shizukuAccessController = ShizukuAccessController { shizukuState.value = it }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
             LaunchedEffect(Unit) {
@@ -48,13 +56,33 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(
                 background = Bg, surface = Panel, primary = Red,
                 onBackground = Primary, onSurface = Primary
-            )) { Dashboard(snapshot) }
+            )) {
+                Dashboard(
+                    data = snapshot,
+                    shizuku = shizukuState.value,
+                    onRequestShizukuAccess = { shizukuAccessController.requestPermission() }
+                )
+            }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        shizukuAccessController.start()
+    }
+
+    override fun onStop() {
+        shizukuAccessController.stop()
+        super.onStop()
     }
 }
 
 @Composable
-private fun Dashboard(data: DeviceSnapshot) {
+private fun Dashboard(
+    data: DeviceSnapshot,
+    shizuku: ShizukuAccessState,
+    onRequestShizukuAccess: () -> Unit
+) {
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -94,11 +122,43 @@ private fun Dashboard(data: DeviceSnapshot) {
 
             Section("03", "ACCESS")
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("STANDARD ANDROID MODE", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text("Root and Shizuku are not connected. No privileged command is executed.", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Tag("NON-ROOT", true); Tag("SHIZUKU", false); Tag("ROOT", false)
+                Text("SHIZUKU BACKEND", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (shizuku.binderConnected) "SERVER ONLINE" else "SERVER OFFLINE",
+                    color = if (shizuku.binderConnected) Brass else Muted,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(shizuku.message, color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
+                if (shizuku.permissionGranted) {
+                    Text("SERVER IDENTITY: ${shizuku.serverMode}", color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Tag("NON-ROOT", !shizuku.permissionGranted)
+                    Tag("SHIZUKU", shizuku.permissionGranted)
+                    Tag("ROOT", shizuku.serverUid == 0)
+                }
+                Button(
+                    onClick = onRequestShizukuAccess,
+                    enabled = shizuku.binderConnected && !shizuku.permissionGranted,
+                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                ) {
+                    Text(
+                        when {
+                            shizuku.permissionGranted -> "ACCESS GRANTED"
+                            shizuku.binderConnected -> "REQUEST SHIZUKU ACCESS"
+                            else -> "START SHIZUKU FIRST"
+                        },
+                        fontSize = 10.sp,
+                        letterSpacing = .5.sp
+                    )
+                }
+                Text(
+                    "Only connection and permission state are checked. No shell command or system change is executed.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp
+                )
             }
 
             Section("04", "CONTROL MODULES")
