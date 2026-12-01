@@ -182,3 +182,84 @@ mod tests {
         assert_eq!(result.recommended_profile, Profile::PowerSaver);
     }
 }
+
+
+/// JNI entry point consumed by `RustPolicyBridge` in the Android application.
+/// The wire format is a stable seven-field pipe-delimited record.
+#[no_mangle]
+pub extern "system" fn Java_com_grimengine_app_engine_RustPolicyBridge_nativeEvaluate(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    requested_profile: jni::sys::jint,
+    access_mode: jni::sys::jint,
+    backend_authorized: jni::sys::jboolean,
+    battery_percent: jni::sys::jint,
+    battery_saver_enabled: jni::sys::jboolean,
+    thermal_level: jni::sys::jint,
+) -> jni::sys::jstring {
+    use jni::objects::JClass;
+
+    let profile = match requested_profile {
+        1 => Profile::Gaming,
+        2 => Profile::PowerSaver,
+        _ => Profile::Balanced,
+    };
+    let access = match access_mode {
+        1 => AccessMode::Shizuku,
+        2 => AccessMode::Root,
+        _ => AccessMode::NonRoot,
+    };
+    let thermal = match thermal_level {
+        1 => ThermalLevel::Nominal,
+        2 => ThermalLevel::Light,
+        3 => ThermalLevel::Moderate,
+        4 => ThermalLevel::Severe,
+        5 => ThermalLevel::Critical,
+        6 => ThermalLevel::Emergency,
+        7 => ThermalLevel::Shutdown,
+        _ => ThermalLevel::Unknown,
+    };
+    let battery = if (0..=100).contains(&battery_percent) {
+        Some(battery_percent as u8)
+    } else {
+        None
+    };
+
+    let decision = evaluate(PolicyInput {
+        requested_profile: profile,
+        access_mode: access,
+        backend_authorized: backend_authorized != 0,
+        battery_percent: battery,
+        battery_saver_enabled: battery_saver_enabled != 0,
+        thermal_level: thermal,
+    });
+
+    let profile_code = |value: Profile| match value {
+        Profile::Balanced => 0,
+        Profile::Gaming => 1,
+        Profile::PowerSaver => 2,
+    };
+    let reason_code = match decision.reason {
+        DecisionReason::UserSelectionAccepted => 0,
+        DecisionReason::BatterySaverActive => 1,
+        DecisionReason::BatteryCriticallyLow => 2,
+        DecisionReason::ThermalPressure => 3,
+        DecisionReason::CriticalThermalPressure => 4,
+        DecisionReason::PrivilegedBackendUnavailable => 5,
+    };
+    let encoded = format!(
+        "{}|{}|{}|{}|{}|{}|{}",
+        profile_code(decision.requested_profile),
+        profile_code(decision.recommended_profile),
+        reason_code,
+        u8::from(decision.privileged_adapter_may_be_considered),
+        u8::from(decision.performance_increases_allowed),
+        u8::from(decision.requires_confirmation),
+        u8::from(decision.contains_hardware_writes),
+    );
+
+    match env.new_string(encoded) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
