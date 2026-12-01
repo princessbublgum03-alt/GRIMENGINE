@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 //! Conservative performance-policy core inspired by Stellar Tweaks' separation
 //! of policy/orchestration from platform-specific Android adapters.
@@ -195,7 +195,7 @@ mod tests {
 
 /// JNI entry point consumed by `RustPolicyBridge` in the Android application.
 /// The wire format is a stable seven-field pipe-delimited record.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_grimengine_app_engine_RustPolicyBridge_nativeEvaluate(
     mut env: jni::JNIEnv,
     _this: jni::objects::JObject,
