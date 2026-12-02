@@ -38,8 +38,9 @@
 - [x] Initial Stellar-inspired Rust policy evaluation (recommendations only; no hardware writes)
 - [x] Kotlin-to-Rust JNI policy bridge
 - [x] Battery, Battery Saver, thermal and backend identity mapping into policy inputs
-- [ ] Read-only per-device capability registry
+- [x] Read-only per-device capability registry (Android API, battery/thermal/display, CPU, GPU-path discovery, Root and Shizuku state)
+- [x] Typed read-only adapter descriptor registry with explicit access classes
 - [ ] FrameX-derived metric parser tests and explicit unavailable/stale states
-- [ ] Per-device adapter registry
+- [ ] Per-device adapter implementation and hardware validation
 - [ ] Preview, confirmation, verification, rollback
 - [ ] Thermal and battery safety guardrails
