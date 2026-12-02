@@ -186,7 +186,11 @@ private fun Dashboard(
                 Metric("GAME FPS", data.fps.display, Modifier.weight(1f))
                 Metric("CPU LOAD", data.cpu.display, Modifier.weight(1f))
             }
-            Text("Read-only Android signals refresh every 5 seconds. FPS and CPU remain unavailable until a verified source is implemented.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("CPU FREQUENCY", data.cpuFrequency.display, Modifier.weight(1f))
+                Metric("TELEMETRY MODE", "READ ONLY", Modifier.weight(1f))
+            }
+            Text("CPU load is calculated from consecutive /proc/stat samples. Frequency is shown only when the device exposes readable CPUFreq nodes. Game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
 
             Section("03", "ACCESS")
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
