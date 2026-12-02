@@ -22,7 +22,9 @@ interface TelemetryProvider {
  */
 class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider {
     private val cpuTelemetryReader = CpuTelemetryReader()
-    override fun snapshot(): DeviceSnapshot {
+    override fun snapshot(): DeviceSnapshot = snapshot(procStatContent = null)
+
+    fun snapshot(procStatContent: String?): DeviceSnapshot {
         val batteryIntent = context.registerReceiver(
             null,
             IntentFilter(Intent.ACTION_BATTERY_CHANGED)
@@ -70,7 +72,7 @@ class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider
         }.getOrElse { unavailable("Display refresh rate could not be read") }
 
         val thermalStatus = readThermalStatus()
-        val cpuTelemetry = cpuTelemetryReader.read()
+        val cpuTelemetry = cpuTelemetryReader.read(procStatContent)
         val manufacturer = Build.MANUFACTURER.orEmpty().trim()
         val model = Build.MODEL.orEmpty().trim()
         val deviceName = listOf(manufacturer, model)
@@ -89,7 +91,7 @@ class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider
             fps = unavailable("No verified per-game frame-rate source connected"),
             cpu = cpuTelemetry.load,
             cpuFrequency = cpuTelemetry.frequency,
-            sourceLabel = "ANDROID PUBLIC APIs"
+            sourceLabel = if (procStatContent != null) "ANDROID PUBLIC APIs + SHIZUKU USER SERVICE" else "ANDROID PUBLIC APIs"
         )
     }
 
