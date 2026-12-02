@@ -36,8 +36,13 @@ It returns a deterministic recommendation, a reason code, a conservative perform
 - NonRoot or an unauthorized backend never counts as privileged access.
 - Every future mutation requires a separate user confirmation.
 - The policy engine contains no hardware writes and does not issue shell commands.
+- A pure operation preflight gate now blocks future CPU/GPU/scheduler performance actions unless backend authorization, a confirmed device capability, a captured baseline and explicit user confirmation are all present. Performance increases are additionally blocked by unknown/moderate-or-higher thermal state, Battery Saver, or battery at/below 20%. Restore-baseline proposals still require authorization, a known baseline and confirmation.
 
 These thresholds are initial conservative policy defaults, not claims about vendor-specific thermal calibration. Device-specific tuning must be based on verified hardware signals and documented safety limits.
+
+## Operation preflight gate
+
+The Rust core now exposes typed `TuningOperation`, `OperationContext`, `OperationGate` and block reasons. This is a deterministic preflight decision only; it is not connected to a write-capable adapter and does not execute a change. Unit tests cover missing authorization/baseline/confirmation and thermal/battery safety conditions.
 
 ## Current device capability layer
 
