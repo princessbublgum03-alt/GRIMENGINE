@@ -30,6 +30,7 @@ See `LICENSES/README.md` for third-party license notes. This scaffold's original
 
 - **Shizuku:** official API 13.1.5, Binder lifecycle, permission status and explicit user-triggered permission request. No shell commands are executed.
 - **Stellar-inspired Rust engine:** deterministic policy evaluation is connected to Android battery, Battery Saver, thermal and access-state inputs through JNI. It only returns recommendations.
+- **FrameX-informed CPU telemetry:** system CPU utilization is calculated from read-only `/proc/stat` deltas; current CPUFreq values are displayed only when readable. No CPU controls are written.
 - **Native builds:** GitHub Actions builds Rust JNI libraries for Android ABIs before assembling the debug APK.
 
-See [Shizuku and JNI integration](docs/SHIZUKU_AND_JNI.md), [Stellar policy engine](docs/STELLAR_POLICY_ENGINE.md), [FrameX integration audit](docs/FRAMEX_INTEGRATION.md), and [upstream integration audit](docs/UPSTREAM_INTEGRATION.md). FrameX is audited as an MIT-licensed source for selective FPS, CPU, thermal diagnostics and HUD integration; its implementation has not yet been ported. Device-side validation and CI success are still pending.
+See [CPU telemetry](docs/CPU_TELEMETRY.md), [Shizuku and JNI integration](docs/SHIZUKU_AND_JNI.md), [Stellar policy engine](docs/STELLAR_POLICY_ENGINE.md), [FrameX integration audit](docs/FRAMEX_INTEGRATION.md), and [upstream integration audit](docs/UPSTREAM_INTEGRATION.md). FrameX is audited as an MIT-licensed source for selective FPS, CPU, thermal diagnostics and HUD integration; its implementation has not yet been ported. Device-side validation and CI success are still pending.
