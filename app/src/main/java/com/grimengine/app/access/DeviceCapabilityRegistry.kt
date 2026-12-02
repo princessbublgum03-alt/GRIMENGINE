@@ -81,6 +81,8 @@ class DeviceCapabilityRegistry(
         shizuku: ShizukuAccessState
     ): DeviceCapabilitySnapshot {
         val cpuReadable = procStat.isFile && procStat.canRead()
+        val cpuViaShizuku = telemetry.cpu.state == ReadingState.OBSERVED &&
+            telemetry.cpu.source?.contains("Shizuku UserService") == true
         val cpuFreqReadable = findReadableCpuFreq()
         val thermalSensorsReadable = findReadableThermalSensor()
         val gpuReadable = gpuCandidates.any { it.isFile && it.canRead() }
@@ -129,9 +131,13 @@ class DeviceCapabilityRegistry(
             ),
             CapabilityEntry(
                 "cpu-load", "CPU load counters",
-                if (cpuReadable) CapabilityStatus.AVAILABLE else CapabilityStatus.REQUIRES_PRIVILEGE,
-                "/proc/stat",
-                if (cpuReadable) "Aggregate CPU counters readable by app UID" else "App UID cannot read aggregate CPU counters"
+                if (cpuReadable || cpuViaShizuku) CapabilityStatus.AVAILABLE else CapabilityStatus.REQUIRES_PRIVILEGE,
+                if (cpuViaShizuku) "Shizuku UserService UID 2000/0 → /proc/stat" else "/proc/stat",
+                when {
+                    cpuViaShizuku -> "Aggregate CPU counters observed through the fixed-path read-only Shizuku service"
+                    cpuReadable -> "Aggregate CPU counters readable by app UID"
+                    else -> "App UID cannot read aggregate CPU counters; Shizuku read adapter has not returned a sample"
+                }
             ),
             CapabilityEntry(
                 "cpu-frequency", "CPUFreq policies",
@@ -175,8 +181,12 @@ class DeviceCapabilityRegistry(
                 entries.first { it.id == "thermal-api" }.status, "PowerManager thermal status"),
             AdapterDescriptor(AdapterOperation.DISPLAY_TELEMETRY, AdapterAccess.PUBLIC_ANDROID_API,
                 entries.first { it.id == "display" }.status, "Display refresh-rate API"),
-            AdapterDescriptor(AdapterOperation.CPU_LOAD, AdapterAccess.APP_UID_READ_ONLY,
-                entries.first { it.id == "cpu-load" }.status, "/proc/stat"),
+            AdapterDescriptor(
+                AdapterOperation.CPU_LOAD,
+                if (cpuViaShizuku) AdapterAccess.SHIZUKU_READ_ONLY else AdapterAccess.APP_UID_READ_ONLY,
+                entries.first { it.id == "cpu-load" }.status,
+                if (cpuViaShizuku) "Shizuku UserService /proc/stat" else "/proc/stat"
+            ),
             AdapterDescriptor(AdapterOperation.CPU_FREQUENCY, AdapterAccess.APP_UID_READ_ONLY,
                 entries.first { it.id == "cpu-frequency" }.status, "CPUFreq read-only nodes"),
             AdapterDescriptor(AdapterOperation.GPU_TELEMETRY, AdapterAccess.APP_UID_READ_ONLY,
