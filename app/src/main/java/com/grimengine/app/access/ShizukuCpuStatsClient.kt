@@ -1,6 +1,7 @@
 package com.grimengine.app.access
 
 import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.ServiceConnection
 import android.os.IBinder
@@ -39,7 +40,7 @@ class ShizukuCpuStatsClient(context: Context) {
     @Synchronized
     fun bind() {
         if (bindRequested || !runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return
-        if (!runCatching { Shizuku.checkSelfPermission() }.getOrDefault(false)) return
+        if (runCatching { Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED }.getOrDefault(true)) return
         try {
             Shizuku.bindUserService(args, connection)
             bindRequested = true
