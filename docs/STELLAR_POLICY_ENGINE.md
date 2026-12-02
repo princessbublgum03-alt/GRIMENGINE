@@ -39,6 +39,10 @@ It returns a deterministic recommendation, a reason code, a conservative perform
 
 These thresholds are initial conservative policy defaults, not claims about vendor-specific thermal calibration. Device-specific tuning must be based on verified hardware signals and documented safety limits.
 
+## Current device capability layer
+
+The Android app now discovers public telemetry, app-readable CPU interfaces, limited known GPU clock paths, thermal-zone readability, explicit Root identity and Shizuku permission/UID. It registers typed read-only adapter descriptors and displays their states in the dashboard. This is capability discovery, not tuning: no write-capable adapter is registered. See [device capability registry documentation](STELLAR_DEVICE_CAPABILITIES.md).
+
 ## Target architecture
 
 ```text
@@ -74,6 +78,6 @@ The Rust layer must never directly write `/sys`, `/proc`, device nodes, kernel p
 
 1. Add Kotlin serialization/data-transfer mapping for the Rust policy result.
 2. Feed verified thermal and battery signals into policy evaluation.
-3. Build a read-only hardware capability registry (SoC family, supported interfaces, readable nodes, writable nodes only when audited).
-4. Add per-device profiles only after real hardware validation.
+3. [x] Build a read-only device capability and typed adapter registry; see [STELLAR_DEVICE_CAPABILITIES.md](STELLAR_DEVICE_CAPABILITIES.md).
+4. Add validated per-device profiles only after real hardware validation.
 5. Implement reversible actions one at a time; no thermal bypass, forced charging behavior or automatic governor writes.
