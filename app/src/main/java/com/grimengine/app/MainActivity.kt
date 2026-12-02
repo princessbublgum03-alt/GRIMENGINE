@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.grimengine.app.access.CapabilityStatus
+import com.grimengine.app.access.DeviceCapabilityRegistry
 import com.grimengine.app.access.RootAccessController
 import com.grimengine.app.access.RootAccessState
 import com.grimengine.app.access.RootAccessStatus
@@ -50,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val telemetry = AndroidTelemetryProvider(applicationContext)
+        val capabilityRegistry = DeviceCapabilityRegistry(applicationContext)
         shizukuAccessController = ShizukuAccessController { shizukuState.value = it }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
             )) {
                 Dashboard(
                     data = snapshot,
+                    capabilityRegistry = capabilityRegistry,
                     requestedProfile = requestedProfile,
                     onProfileSelected = { requestedProfile = it },
                     rootAccess = rootAccess,
@@ -107,6 +111,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Dashboard(
     data: DeviceSnapshot,
+    capabilityRegistry: DeviceCapabilityRegistry,
     requestedProfile: RustPolicyBridge.Profile,
     onProfileSelected: (RustPolicyBridge.Profile) -> Unit,
     rootAccess: RootAccessState,
@@ -131,6 +136,9 @@ private fun Dashboard(
         rootAvailable -> RustPolicyBridge.AccessMode.ROOT
         shizuku.permissionGranted -> RustPolicyBridge.AccessMode.SHIZUKU
         else -> RustPolicyBridge.AccessMode.NON_ROOT
+    }
+    val capabilities = remember(data, rootAccess, shizuku) {
+        capabilityRegistry.discover(data, rootAccess, shizuku)
     }
     val policyDecision = remember(
         data.batteryLevel.value,
@@ -302,13 +310,50 @@ private fun Dashboard(
                 )
             }
 
-            Section("05", "CONTROL MODULES")
+            Section("05", "STELLAR DEVICE CAPABILITIES")
+            Column(
+                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
+                    .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(
+                    "${capabilities.manufacturer} ${capabilities.model} · ${capabilities.socModel ?: "SoC UNKNOWN"} · API ${capabilities.apiLevel}",
+                    color = Primary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    "${capabilities.availableCount} / ${capabilities.entries.size} CAPABILITIES AVAILABLE · ${capabilities.adapters.size} ADAPTERS REGISTERED",
+                    color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                )
+                capabilities.entries.forEach { entry ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(entry.title, color = Primary, fontSize = 10.sp)
+                            Text(entry.detail, color = Muted, fontSize = 9.sp, lineHeight = 13.sp)
+                        }
+                        Text(
+                            entry.status.name.replace('_', ' '),
+                            color = when (entry.status) {
+                                CapabilityStatus.AVAILABLE -> Brass
+                                CapabilityStatus.REQUIRES_PRIVILEGE -> Red
+                                else -> Muted
+                            },
+                            fontSize = 8.sp, fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+                Text(
+                    "Discovery is read-only. A readable node does not imply a safe or supported tuning operation.",
+                    color = Muted, fontSize = 9.sp, lineHeight = 13.sp
+                )
+            }
+
+            Section("06", "CONTROL MODULES")
             Module("Game profiles", "Per-game configuration", "PLANNED")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("06", "EXECUTION POLICY")
+            Section("07", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
