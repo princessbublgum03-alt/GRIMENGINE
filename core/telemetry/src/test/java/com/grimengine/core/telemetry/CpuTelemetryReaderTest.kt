@@ -3,6 +3,7 @@ package com.grimengine.core.telemetry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import com.grimengine.core.model.ReadingState
 import org.junit.Test
 
 class CpuTelemetryReaderTest {
@@ -54,4 +55,27 @@ class CpuTelemetryReaderTest {
         )
         assertEquals(0.0, idle!!, 0.001)
     }
+    @Test
+    fun acceptsFixedProcStatSampleFromShizukuSource() {
+        val reader = CpuTelemetryReader(
+            procStatFile = java.io.File("missing-proc-stat-for-test")
+        )
+        val first = reader.read("cpu 100 0 50 800 0 0 0 0")
+        assertEquals("Waiting for a second CPU sample", first.load.reason)
+
+        val second = reader.read("cpu 150 0 70 880 0 0 0 0")
+        assertEquals(ReadingState.OBSERVED, second.load.state)
+        assertEquals("Shizuku UserService /proc/stat (read-only)", second.load.source)
+    }
+
+    @Test
+    fun malformedShizukuSampleNeverProducesCpuLoad() {
+        val reader = CpuTelemetryReader(
+            procStatFile = java.io.File("missing-proc-stat-for-test")
+        )
+        val result = reader.read("not-a-cpu-counter")
+        assertEquals(ReadingState.UNAVAILABLE, result.load.state)
+        assertNull(result.load.value)
+    }
+
 }
