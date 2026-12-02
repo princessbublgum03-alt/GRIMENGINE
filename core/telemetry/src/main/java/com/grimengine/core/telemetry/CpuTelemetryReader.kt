@@ -20,9 +20,11 @@ class CpuTelemetryReader(
     private var previousCounters: CpuCounters? = null
 
     @Synchronized
-    fun read(): CpuTelemetry {
-        val current = runCatching { procStatFile.readText().lineSequence().firstOrNull { it.startsWith("cpu ") } }
-            .getOrNull()
+    fun read(procStatContent: String? = null): CpuTelemetry {
+        val statText = procStatContent ?: runCatching { procStatFile.readText() }.getOrNull()
+        val current = statText
+            ?.lineSequence()
+            ?.firstOrNull { it.startsWith("cpu ") }
             ?.let { parseAggregateCpuLine(it) }
 
         val load = when {
@@ -39,7 +41,7 @@ class CpuTelemetryReader(
                 else Reading(
                     value = String.format(Locale.US, "%.0f%%", percent),
                     state = ReadingState.OBSERVED,
-                    source = "/proc/stat aggregate CPU counters"
+                    source = if (procStatContent != null) "Shizuku UserService /proc/stat (read-only)" else "/proc/stat aggregate CPU counters"
                 )
             }
         }
