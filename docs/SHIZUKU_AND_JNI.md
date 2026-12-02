@@ -14,7 +14,16 @@ The access controller:
 
 Shizuku started through wireless debugging normally has ADB/shell-level privileges, not unrestricted root. Available operations vary by Android release and the server identity. A granted Shizuku permission is not proof that every privileged operation is available.
 
-No shell command is executed by this integration. The app does not automatically start Shizuku, request permission at launch, or make system changes.
+### Read-only CPU telemetry UserService
+
+After Shizuku permission is granted, GRIMENGINE binds a non-daemon UserService using the official Shizuku API. The service exposes a narrow AIDL interface:
+- read the single aggregate `cpu ` row from the fixed path `/proc/stat`;
+- report its own Linux UID for validation;
+- handle the reserved destroy transaction.
+
+The caller cannot provide a path, command, environment, or write request. The service returns at most 512 characters, and the app accepts only UID 2000 (ADB/shell) or UID 0 (Root). The app computes utilization from consecutive samples using the existing tested CPU counter parser. If the service is unavailable or the sample is malformed, CPU load remains unavailable.
+
+The service is non-daemon and is unbound when the Activity stops. No arbitrary shell process is launched, no sysfs node is written, and no system setting is changed. The Shizuku UserService design follows the official API guide: https://github.com/RikkaApps/Shizuku-API#user-service.
 
 ## Rust JNI bridge
 
