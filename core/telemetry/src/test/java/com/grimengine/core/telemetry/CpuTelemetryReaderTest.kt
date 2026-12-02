@@ -26,7 +26,7 @@ class CpuTelemetryReaderTest {
     @Test
     fun calculatesUsageFromCounterDeltas() {
         val previous = CpuCounters(total = 100L, idle = 80L)
-        val current = CpuCounters(total = 200L, idle = 150L)
+        val current = CpuCounters(total = 200L, idle = 130L)
         assertEquals(50.0, CpuTelemetryReader.calculateUsagePercent(previous, current)!!, 0.001)
     }
 
