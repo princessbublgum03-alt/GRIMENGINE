@@ -65,6 +65,100 @@ pub struct PolicyDecision {
     pub contains_hardware_writes: bool,
 }
 
+/// Explicitly bounded operations that a future platform adapter may request.
+/// These are policy labels only; this crate does not execute them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TuningOperation {
+    CpuFrequencyIncrease,
+    GpuFrequencyIncrease,
+    SchedulerPerformanceMode,
+    RestoreBaseline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperationContext {
+    pub backend_authorized: bool,
+    pub device_capability_confirmed: bool,
+    pub baseline_captured: bool,
+    pub user_confirmed: bool,
+    pub battery_percent: Option<u8>,
+    pub battery_saver_enabled: bool,
+    pub thermal_level: ThermalLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationBlockReason {
+    BackendNotAuthorized,
+    DeviceCapabilityNotConfirmed,
+    BaselineNotCaptured,
+    UserConfirmationRequired,
+    ThermalSignalUnknown,
+    ThermalPressure,
+    BatterySaverActive,
+    BatteryTooLow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperationGate {
+    pub allowed: bool,
+    pub block_reason: Option<OperationBlockReason>,
+}
+
+/// Pure preflight gate for a future reversible adapter.
+///
+/// Performance-increasing operations are denied unless thermal telemetry is
+/// known and below Moderate, battery is above 20%, Battery Saver is off, and
+/// all device/backend/baseline/confirmation preconditions are satisfied.
+pub fn evaluate_operation(
+    operation: TuningOperation,
+    context: OperationContext,
+) -> OperationGate {
+    let block_reason = if !context.backend_authorized {
+        Some(OperationBlockReason::BackendNotAuthorized)
+    } else if !context.device_capability_confirmed {
+        Some(OperationBlockReason::DeviceCapabilityNotConfirmed)
+    } else if !context.baseline_captured {
+        Some(OperationBlockReason::BaselineNotCaptured)
+    } else if !context.user_confirmed {
+        Some(OperationBlockReason::UserConfirmationRequired)
+    } else if matches!(
+        operation,
+        TuningOperation::CpuFrequencyIncrease
+            | TuningOperation::GpuFrequencyIncrease
+            | TuningOperation::SchedulerPerformanceMode
+    ) && context.thermal_level == ThermalLevel::Unknown {
+        Some(OperationBlockReason::ThermalSignalUnknown)
+    } else if matches!(
+        operation,
+        TuningOperation::CpuFrequencyIncrease
+            | TuningOperation::GpuFrequencyIncrease
+            | TuningOperation::SchedulerPerformanceMode
+    ) && context.thermal_level >= ThermalLevel::Moderate {
+        Some(OperationBlockReason::ThermalPressure)
+    } else if matches!(
+        operation,
+        TuningOperation::CpuFrequencyIncrease
+            | TuningOperation::GpuFrequencyIncrease
+            | TuningOperation::SchedulerPerformanceMode
+    ) && context.battery_saver_enabled {
+        Some(OperationBlockReason::BatterySaverActive)
+    } else if matches!(
+        operation,
+        TuningOperation::CpuFrequencyIncrease
+            | TuningOperation::GpuFrequencyIncrease
+            | TuningOperation::SchedulerPerformanceMode
+    ) && context.battery_percent.is_none_or(|value| value <= 20) {
+        Some(OperationBlockReason::BatteryTooLow)
+    } else {
+        None
+    };
+
+    OperationGate {
+        allowed: block_reason.is_none(),
+        block_reason,
+    }
+}
+
 pub fn evaluate(input: PolicyInput) -> PolicyDecision {
     let thermal_restricts_performance = input.thermal_level >= ThermalLevel::Moderate;
     let thermal_known = input.thermal_level != ThermalLevel::Unknown;
@@ -181,6 +275,100 @@ mod tests {
     fn unknown_thermal_signal_blocks_performance_increases() {
         let result = evaluate(input(Profile::Gaming, ThermalLevel::Unknown, Some(90)));
         assert!(!result.performance_increases_allowed);
+    }
+
+
+    #[test]
+    fn operation_gate_requires_all_preconditions() {
+        let context = OperationContext {
+            backend_authorized: true,
+            device_capability_confirmed: true,
+            baseline_captured: true,
+            user_confirmed: true,
+            battery_percent: Some(80),
+            battery_saver_enabled: false,
+            thermal_level: ThermalLevel::Nominal,
+        };
+        let result = evaluate_operation(TuningOperation::CpuFrequencyIncrease, context);
+        assert!(result.allowed);
+        assert_eq!(result.block_reason, None);
+    }
+
+    #[test]
+    fn operation_gate_blocks_unknown_thermal_for_performance_increase() {
+        let context = OperationContext {
+            backend_authorized: true,
+            device_capability_confirmed: true,
+            baseline_captured: true,
+            user_confirmed: true,
+            battery_percent: Some(90),
+            battery_saver_enabled: false,
+            thermal_level: ThermalLevel::Unknown,
+        };
+        let result = evaluate_operation(TuningOperation::GpuFrequencyIncrease, context);
+        assert!(!result.allowed);
+        assert_eq!(result.block_reason, Some(OperationBlockReason::ThermalSignalUnknown));
+    }
+
+    #[test]
+    fn operation_gate_blocks_missing_baseline() {
+        let context = OperationContext {
+            backend_authorized: true,
+            device_capability_confirmed: true,
+            baseline_captured: false,
+            user_confirmed: true,
+            battery_percent: Some(90),
+            battery_saver_enabled: false,
+            thermal_level: ThermalLevel::Nominal,
+        };
+        let result = evaluate_operation(TuningOperation::SchedulerPerformanceMode, context);
+        assert_eq!(result.block_reason, Some(OperationBlockReason::BaselineNotCaptured));
+    }
+
+    #[test]
+    fn restore_baseline_still_requires_authorization_and_confirmation() {
+        let context = OperationContext {
+            backend_authorized: true,
+            device_capability_confirmed: true,
+            baseline_captured: true,
+            user_confirmed: false,
+            battery_percent: None,
+            battery_saver_enabled: true,
+            thermal_level: ThermalLevel::Unknown,
+        };
+        let result = evaluate_operation(TuningOperation::RestoreBaseline, context);
+        assert_eq!(result.block_reason, Some(OperationBlockReason::UserConfirmationRequired));
+    }
+
+    #[test]
+    fn performance_gate_blocks_moderate_thermal_battery_saver_and_low_battery() {
+        let base = OperationContext {
+            backend_authorized: true,
+            device_capability_confirmed: true,
+            baseline_captured: true,
+            user_confirmed: true,
+            battery_percent: Some(80),
+            battery_saver_enabled: false,
+            thermal_level: ThermalLevel::Nominal,
+        };
+        let mut thermal = base;
+        thermal.thermal_level = ThermalLevel::Moderate;
+        assert_eq!(
+            evaluate_operation(TuningOperation::CpuFrequencyIncrease, thermal).block_reason,
+            Some(OperationBlockReason::ThermalPressure)
+        );
+        let mut saver = base;
+        saver.battery_saver_enabled = true;
+        assert_eq!(
+            evaluate_operation(TuningOperation::CpuFrequencyIncrease, saver).block_reason,
+            Some(OperationBlockReason::BatterySaverActive)
+        );
+        let mut battery = base;
+        battery.battery_percent = Some(20);
+        assert_eq!(
+            evaluate_operation(TuningOperation::CpuFrequencyIncrease, battery).block_reason,
+            Some(OperationBlockReason::BatteryTooLow)
+        );
     }
 
     #[test]
