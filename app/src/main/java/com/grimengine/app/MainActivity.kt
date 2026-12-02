@@ -35,6 +35,7 @@ import com.grimengine.app.access.RootAccessState
 import com.grimengine.app.access.RootAccessStatus
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
+import com.grimengine.app.access.ShizukuCpuStatsClient
 import com.grimengine.app.engine.RustPolicyBridge
 import com.grimengine.app.diagnostics.DiagnosticsLogger
 import com.grimengine.app.diagnostics.DiagnosticLevel
@@ -54,14 +55,17 @@ private val Brass = Color(0xFFB39A6A)
 class MainActivity : ComponentActivity() {
     private val shizukuState = mutableStateOf(ShizukuAccessState())
     private lateinit var shizukuAccessController: ShizukuAccessController
+    private lateinit var shizukuCpuStatsClient: ShizukuCpuStatsClient
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DiagnosticsLogger.log(DiagnosticLevel.INFO, "APP", "MainActivity created")
         val telemetry = AndroidTelemetryProvider(applicationContext)
         val capabilityRegistry = DeviceCapabilityRegistry(applicationContext)
+        shizukuCpuStatsClient = ShizukuCpuStatsClient(applicationContext)
         shizukuAccessController = ShizukuAccessController {
             shizukuState.value = it
+            if (it.permissionGranted) shizukuCpuStatsClient.bind() else shizukuCpuStatsClient.unbind()
             DiagnosticsLogger.log(DiagnosticLevel.INFO, "SHIZUKU", "binderConnected=${it.binderConnected}, permissionGranted=${it.permissionGranted}, serverUid=${it.serverUid}, message=${it.message}")
         }
         setContent {
@@ -75,7 +79,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(5_000)
-                    snapshot = telemetry.snapshot()
+                    val privilegedCpuSample = shizukuCpuStatsClient.readProcStat()
+                    snapshot = telemetry.snapshot(privilegedCpuSample)
+                    if (privilegedCpuSample != null) {
+                        DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "SHIZUKU_CPU", "Read aggregate CPU counters via UserService; serviceConnected=${shizukuCpuStatsClient.isConnected()}")
+                    }
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 }
@@ -118,6 +126,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        shizukuCpuStatsClient.unbind()
         shizukuAccessController.stop()
         super.onStop()
     }
@@ -215,7 +224,7 @@ private fun Dashboard(
                 Metric("CPU FREQUENCY", data.cpuFrequency.display, Modifier.weight(1f))
                 Metric("TELEMETRY MODE", "READ ONLY", Modifier.weight(1f))
             }
-            Text("CPU load is calculated from consecutive /proc/stat samples. Frequency is shown only when the device exposes readable CPUFreq nodes. Game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+            Text("CPU load is calculated from consecutive /proc/stat samples. When app access is blocked, a fixed-path read-only Shizuku UserService can provide the counters. CPU frequency is read from CPUFreq nodes; game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
 
             Section("03", "ACCESS")
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,7 +260,7 @@ private fun Dashboard(
                     )
                 }
                 Text(
-                    "Only connection and permission state are checked. No Shizuku shell command or system change is executed.",
+                    "A read-only Shizuku UserService may read only the fixed /proc/stat CPU counters. No arbitrary shell command or system setting is exposed.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
