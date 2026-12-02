@@ -4,7 +4,7 @@ GRIMENGINE now has an independently implemented, read-only CPU telemetry reader 
 
 ## Utilization
 
-- Reads the aggregate `cpu ` row from `/proc/stat`.
+- Reads the aggregate `cpu ` row from `/proc/stat` through the app UID when readable, or through the fixed-path Shizuku UserService after permission is granted.
 - Computes utilization from deltas between consecutive samples.
 - Includes user, nice, system, idle, iowait, irq, softirq and steal counters; guest counters are not added a second time.
 - The first sample is intentionally unavailable because no valid delta exists yet.
@@ -24,6 +24,8 @@ Linux CPUFreq documentation describes `cpuinfo_cur_freq` as the hardware-observe
 ## Limitations
 
 - CPU utilization is system-wide, not per-game process utilization.
+- The Shizuku CPU path is implemented but requires physical-device validation on each Android/OEM combination; UID 2000 does not guarantee access on every device.
+- If the UserService is not bound or the shell UID cannot read the file, the reading remains unavailable.
 - CPU frequency may be unavailable to the app UID on some devices.
 - Frequency is a point-in-time read, not a time series.
 - FPS is still unavailable until a scoped, verified SurfaceFlinger telemetry adapter is implemented.
