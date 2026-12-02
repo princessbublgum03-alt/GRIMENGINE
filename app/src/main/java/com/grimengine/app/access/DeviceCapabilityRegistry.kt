@@ -113,8 +113,10 @@ class DeviceCapabilityRegistry(
             ),
             CapabilityEntry(
                 "thermal-sensors", "Per-zone thermal sensors",
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) CapabilityStatus.NOT_SUPPORTED
-                else if (thermalSensorsReadable) CapabilityStatus.AVAILABLE else CapabilityStatus.REQUIRES_PRIVILEGE,
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !thermalRoot.isDirectory) CapabilityStatus.NOT_SUPPORTED
+                else if (thermalSensorsReadable) CapabilityStatus.AVAILABLE
+                else if (hasThermalZones()) CapabilityStatus.REQUIRES_PRIVILEGE
+                else CapabilityStatus.NOT_SUPPORTED,
                 "/sys/class/thermal/thermal_zone*/temp",
                 if (thermalSensorsReadable) "At least one sensor node is readable; sensor labels and units still require validation"
                 else "No readable thermal-zone temperature node for app UID"
@@ -133,16 +135,18 @@ class DeviceCapabilityRegistry(
             ),
             CapabilityEntry(
                 "cpu-frequency", "CPUFreq policies",
-                if (cpuFreqReadable) CapabilityStatus.AVAILABLE else CapabilityStatus.REQUIRES_PRIVILEGE,
+                if (cpuFreqReadable) CapabilityStatus.AVAILABLE
+                else if (hasCpuFreqPolicies()) CapabilityStatus.REQUIRES_PRIVILEGE
+                else CapabilityStatus.NOT_SUPPORTED,
                 "/sys/devices/system/cpu/cpufreq/policy*",
                 if (cpuFreqReadable) "At least one current-frequency node is readable" else "No readable CPUFreq current-frequency node"
             ),
             CapabilityEntry(
                 "gpu", "GPU clock telemetry",
-                if (gpuReadable) CapabilityStatus.AVAILABLE else CapabilityStatus.NOT_CHECKED,
+                if (gpuReadable) CapabilityStatus.AVAILABLE else CapabilityStatus.NOT_SUPPORTED,
                 "Known vendor GPU sysfs candidates",
                 if (gpuReadable) "A known GPU clock node is readable; vendor mapping is not yet validated"
-                else "No supported GPU clock path discovered; no vendor-specific path is assumed"
+                else "Known GPU clock candidates are absent or unreadable; no vendor-specific path is assumed"
             ),
             CapabilityEntry(
                 "fps", "Compositor FPS telemetry",
@@ -190,6 +194,16 @@ class DeviceCapabilityRegistry(
             adapters = adapters
         )
     }
+
+    private fun hasCpuFreqPolicies(): Boolean = runCatching {
+        cpuFreqRoot.listFiles { file -> file.isDirectory && file.name.startsWith("policy") }
+            ?.isNotEmpty() == true
+    }.getOrDefault(false)
+
+    private fun hasThermalZones(): Boolean = runCatching {
+        thermalRoot.listFiles { file -> file.isDirectory && file.name.startsWith("thermal_zone") }
+            ?.isNotEmpty() == true
+    }.getOrDefault(false)
 
     private fun findReadableCpuFreq(): Boolean {
         val dirs = runCatching {
