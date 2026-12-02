@@ -1,5 +1,8 @@
 package com.grimengine.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
@@ -17,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,6 +36,8 @@ import com.grimengine.app.access.RootAccessStatus
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.app.engine.RustPolicyBridge
+import com.grimengine.app.diagnostics.DiagnosticsLogger
+import com.grimengine.app.diagnostics.DiagnosticLevel
 import com.grimengine.core.model.DeviceSnapshot
 import com.grimengine.core.telemetry.AndroidTelemetryProvider
 import kotlinx.coroutines.delay
@@ -51,9 +57,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticsLogger.log(DiagnosticLevel.INFO, "APP", "MainActivity created")
         val telemetry = AndroidTelemetryProvider(applicationContext)
         val capabilityRegistry = DeviceCapabilityRegistry(applicationContext)
-        shizukuAccessController = ShizukuAccessController { shizukuState.value = it }
+        shizukuAccessController = ShizukuAccessController {
+            shizukuState.value = it
+            DiagnosticsLogger.log(DiagnosticLevel.INFO, "SHIZUKU", "binderConnected=${it.binderConnected}, permissionGranted=${it.permissionGranted}, serverUid=${it.serverUid}, message=${it.message}")
+        }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
             var requestedProfile by remember { mutableStateOf(RustPolicyBridge.Profile.BALANCED) }
@@ -66,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 while (true) {
                     delay(5_000)
                     snapshot = telemetry.snapshot()
+                    DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 }
             }
@@ -85,6 +96,10 @@ class MainActivity : ComponentActivity() {
                             coroutineScope.launch {
                                 rootCheckRunning = true
                                 rootAccess = rootAccessController.checkExplicitly()
+                                DiagnosticsLogger.log(
+                                    if (rootAccess.status == RootAccessStatus.AVAILABLE) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
+                                    "ROOT", "status=${rootAccess.status}, detail=${rootAccess.detail}"
+                                )
                                 rootCheckRunning = false
                             }
                         }
@@ -121,6 +136,8 @@ private fun Dashboard(
     batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit
 ) {
+    val context = LocalContext.current
+    var diagnosticsCopied by remember { mutableStateOf(false) }
     val thermalLevel = when (data.thermalStatus.value?.uppercase()) {
         "NORMAL" -> RustPolicyBridge.ThermalLevel.NOMINAL
         "LIGHT" -> RustPolicyBridge.ThermalLevel.LIGHT
@@ -266,12 +283,15 @@ private fun Dashboard(
                 Text("REQUESTED PROFILE", color = Muted, fontSize = 9.sp, letterSpacing = .8.sp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ProfileButton("BALANCED", requestedProfile == RustPolicyBridge.Profile.BALANCED, Modifier.weight(1f)) {
+                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "PROFILE", "Requested profile changed to BALANCED")
                         onProfileSelected(RustPolicyBridge.Profile.BALANCED)
                     }
                     ProfileButton("GAMING", requestedProfile == RustPolicyBridge.Profile.GAMING, Modifier.weight(1f)) {
+                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "PROFILE", "Requested profile changed to GAMING")
                         onProfileSelected(RustPolicyBridge.Profile.GAMING)
                     }
                     ProfileButton("POWER SAVE", requestedProfile == RustPolicyBridge.Profile.POWER_SAVER, Modifier.weight(1f)) {
+                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "PROFILE", "Requested profile changed to POWER_SAVER")
                         onProfileSelected(RustPolicyBridge.Profile.POWER_SAVER)
                     }
                 }
@@ -353,7 +373,72 @@ private fun Dashboard(
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("07", "EXECUTION POLICY")
+            Section("07", "DIAGNOSTICS")
+            Column(
+                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
+                    .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text(
+                    "Скопируй полный отчёт и отправь его сюда. Внутри — данные устройства, состояния датчиков, Root/Shizuku, возможности адаптеров, решение Stellar и журнал последних событий.",
+                    color = Muted, fontSize = 10.sp, lineHeight = 15.sp
+                )
+                Button(
+                    onClick = {
+                        val report = DiagnosticsLogger.createReport(
+                            appVersion = "0.1.0",
+                            telemetry = linkedMapOf(
+                                "device_name" to data.deviceName,
+                                "android_version" to data.androidVersion,
+                                "battery" to "${data.batteryLevel.value} | ${data.batteryLevel.state} | source=${data.batteryLevel.source} | reason=${data.batteryLevel.reason}",
+                                "battery_temperature" to "${data.temperature.value} | ${data.temperature.state} | source=${data.temperature.source} | reason=${data.temperature.reason}",
+                                "thermal_status" to "${data.thermalStatus.value} | ${data.thermalStatus.state} | source=${data.thermalStatus.source} | reason=${data.thermalStatus.reason}",
+                                "display_refresh_rate" to "${data.refreshRate.value} | ${data.refreshRate.state} | source=${data.refreshRate.source} | reason=${data.refreshRate.reason}",
+                                "fps" to "${data.fps.value} | ${data.fps.state} | source=${data.fps.source} | reason=${data.fps.reason}",
+                                "cpu_load" to "${data.cpu.value} | ${data.cpu.state} | source=${data.cpu.source} | reason=${data.cpu.reason}",
+                                "cpu_frequency" to "${data.cpuFrequency.value} | ${data.cpuFrequency.state} | source=${data.cpuFrequency.source} | reason=${data.cpuFrequency.reason}",
+                                "telemetry_source" to data.sourceLabel,
+                                "battery_saver" to batterySaverEnabled.toString()
+                            ),
+                            access = linkedMapOf(
+                                "root_status" to rootAccess.status.name,
+                                "root_detail" to rootAccess.detail,
+                                "shizuku_binder_connected" to shizuku.binderConnected.toString(),
+                                "shizuku_permission_granted" to shizuku.permissionGranted.toString(),
+                                "shizuku_server_uid" to (shizuku.serverUid?.toString() ?: "unknown"),
+                                "shizuku_message" to shizuku.message
+                            ),
+                            capabilities = capabilities.entries.map {
+                                "${it.id}: ${it.status} | source=${it.source} | detail=${it.detail}"
+                            },
+                            adapters = capabilities.adapters.map {
+                                "${it.operation}: access=${it.access}, status=${it.status}, source=${it.source}, readOnly=${it.readOnly}"
+                            },
+                            policy = linkedMapOf(
+                                "native_available" to RustPolicyBridge.nativeAvailable.toString(),
+                                "requested_profile" to requestedProfile.name,
+                                "access_mode" to accessMode.name,
+                                "backend_authorized" to (rootAvailable || shizuku.permissionGranted).toString(),
+                                "thermal_level" to thermalLevel.name,
+                                "decision" to (policyDecision?.toString() ?: "unavailable")
+                            )
+                        )
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("GRIMENGINE diagnostics", report))
+                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "DIAGNOSTICS", "Full diagnostics report copied to clipboard")
+                        diagnosticsCopied = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                ) {
+                    Text("COPY FULL DIAGNOSTICS", fontSize = 10.sp, letterSpacing = .5.sp)
+                }
+                Text(
+                    if (diagnosticsCopied) "Отчёт скопирован. Вставь его следующим сообщением." else "Отчёт формируется локально; автоматической отправки данных нет.",
+                    color = if (diagnosticsCopied) Brass else Muted, fontSize = 9.sp
+                )
+            }
+
+            Section("08", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
