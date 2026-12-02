@@ -19,6 +19,7 @@
 
 ## Phase 2 — capabilities
 - [x] Shizuku Binder connection and permission state via official API (device validation pending)
+- [x] Fixed-path, read-only aggregate CPU counter adapter through Shizuku UserService (physical-device validation pending)
 - [x] Explicit read-only Root identity probe (fixed `su -c id`, user-triggered; device validation pending)
 - [ ] Persistent Root backend adapter (no privileged operations enabled)
 - [ ] Non-Root capability matrix
@@ -41,6 +42,7 @@
 - [x] Read-only per-device capability registry (Android API, battery/thermal/display, CPU, GPU-path discovery, Root and Shizuku state)
 - [x] Typed read-only adapter descriptor registry with explicit access classes
 - [x] Pure Rust preflight gate for future reversible operations (authorization, capability, baseline, confirmation, thermal and battery checks)
+- [x] CPU counter parser tests for app and Shizuku-provided samples
 - [ ] FrameX-derived metric parser tests and explicit unavailable/stale states
 - [ ] Per-device adapter implementation and hardware validation
 - [ ] Preview, confirmation, verification, rollback
