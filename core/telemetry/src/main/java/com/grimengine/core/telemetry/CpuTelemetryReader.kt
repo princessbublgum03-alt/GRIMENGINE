@@ -23,7 +23,7 @@ class CpuTelemetryReader(
     fun read(): CpuTelemetry {
         val current = runCatching { procStatFile.readText().lineSequence().firstOrNull { it.startsWith("cpu ") } }
             .getOrNull()
-            ?.let(::parseAggregateCpuLine)
+            ?.let { parseAggregateCpuLine(it) }
 
         val load = when {
             current == null -> unavailable("Aggregate /proc/stat CPU counters unavailable")
