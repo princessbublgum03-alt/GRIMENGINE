@@ -3,6 +3,7 @@ package com.grimengine.app.access
 import android.content.Context
 import android.os.Build
 import com.grimengine.core.model.DeviceSnapshot
+import com.grimengine.core.model.ReadingState
 import java.io.File
 
 enum class CapabilityStatus {
@@ -71,7 +72,7 @@ class DeviceCapabilityRegistry(
     private val thermalRoot: File = File("/sys/class/thermal"),
     private val gpuCandidates: List<File> = listOf(
         File("/sys/class/kgsl/kgsl-3d0/gpuclk"),
-        File("/sys/devices/platform/ gpu/devfreq/gpu/cur_freq")
+        File("/sys/devices/platform/gpu/devfreq/gpu/cur_freq")
     )
 ) {
     fun discover(
@@ -100,13 +101,13 @@ class DeviceCapabilityRegistry(
         val entries = listOf(
             CapabilityEntry(
                 "battery", "Battery telemetry",
-                observedOrUnavailable(telemetry.batteryLevel.state.name == "OBSERVED"),
+                observedOrUnavailable(telemetry.batteryLevel.state == ReadingState.OBSERVED),
                 "Android ACTION_BATTERY_CHANGED",
                 telemetry.batteryLevel.source ?: telemetry.batteryLevel.reason.orEmpty()
             ),
             CapabilityEntry(
                 "thermal-api", "Android thermal status",
-                observedOrUnavailable(telemetry.thermalStatus.state.name == "OBSERVED"),
+                observedOrUnavailable(telemetry.thermalStatus.state == ReadingState.OBSERVED),
                 "PowerManager.currentThermalStatus",
                 telemetry.thermalStatus.source ?: telemetry.thermalStatus.reason.orEmpty()
             ),
@@ -120,7 +121,7 @@ class DeviceCapabilityRegistry(
             ),
             CapabilityEntry(
                 "display", "Display refresh telemetry",
-                observedOrUnavailable(telemetry.refreshRate.state.name == "OBSERVED"),
+                observedOrUnavailable(telemetry.refreshRate.state == ReadingState.OBSERVED),
                 "Android Display.getRefreshRate",
                 telemetry.refreshRate.source ?: telemetry.refreshRate.reason.orEmpty()
             ),
