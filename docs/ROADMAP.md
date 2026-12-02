@@ -12,7 +12,10 @@
 - [x] Battery level and battery-reported temperature from the public battery broadcast
 - [x] Thermal severity from PowerManager on Android 10+
 - [x] Current display refresh rate from Display APIs
-- [ ] Unit tests for source/state mapping
+- [x] Read-only aggregate CPU utilization from /proc/stat (initial sample reports unavailable)
+- [x] Read-only CPUFreq current-frequency discovery with unavailable fallback
+- [x] CPU counter parsing and delta-calculation unit tests
+- [ ] Unit tests for remaining source/state mapping
 
 ## Phase 2 — capabilities
 - [x] Shizuku Binder connection and permission state via official API (device validation pending)
@@ -20,7 +23,7 @@
 - [ ] Persistent Root backend adapter (no privileged operations enabled)
 - [ ] Non-Root capability matrix
 - [ ] Read-only SurfaceFlinger FPS adapter (FrameX audit)
-- [ ] CPU topology/frequency and per-sensor thermal telemetry (FrameX audit)
+- [ ] Per-core CPU topology and per-sensor thermal telemetry (FrameX audit)
 - [ ] Diagnostics and export
 - [ ] Foreground-service HUD with opt-in overlay permission and session lifecycle (FrameX audit)
 
