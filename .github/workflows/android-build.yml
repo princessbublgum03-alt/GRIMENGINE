@@ -49,8 +49,8 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Assemble debug APK
-        run: gradle :app:assembleDebug
+      - name: Run telemetry unit tests and assemble debug APK
+        run: gradle :core:telemetry:testDebugUnitTest :app:assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
