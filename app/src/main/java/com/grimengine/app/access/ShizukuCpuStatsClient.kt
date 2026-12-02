@@ -1,0 +1,81 @@
+package com.grimengine.app.access
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.RemoteException
+import rikka.shizuku.Shizuku
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Binds a non-daemon Shizuku UserService only after the user has granted Shizuku
+ * permission. The service exposes only fixed /proc/stat read access.
+ */
+class ShizukuCpuStatsClient(context: Context) {
+    private val appContext = context.applicationContext
+    @Volatile private var remote: IGrimCpuService? = null
+    @Volatile private var bindRequested = false
+
+    private val args = Shizuku.UserServiceArgs(
+        ComponentName(appContext, GrimCpuUserService::class.java)
+    )
+        .daemon(false)
+        .processNameSuffix("grim-cpu")
+        .tag("grimengine-cpu-readonly")
+        .version(1)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            remote = service?.let { IGrimCpuService.Stub.asInterface(it) }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            remote = null
+        }
+    }
+
+    @Synchronized
+    fun bind() {
+        if (bindRequested || !runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return
+        if (!runCatching { Shizuku.checkSelfPermission() }.getOrDefault(false)) return
+        try {
+            Shizuku.bindUserService(args, connection)
+            bindRequested = true
+        } catch (_: Throwable) {
+            remote = null
+            bindRequested = false
+        }
+    }
+
+    @Synchronized
+    fun unbind() {
+        if (!bindRequested) return
+        try {
+            Shizuku.unbindUserService(args, connection, true)
+        } catch (_: Throwable) {
+            // Binder may already be dead; local state is still cleared.
+        } finally {
+            remote = null
+            bindRequested = false
+        }
+    }
+
+    suspend fun readProcStat(): String? = withContext(Dispatchers.IO) {
+        val service = remote ?: return@withContext null
+        try {
+            val uid = service.getProcessUid()
+            if (uid != 2000 && uid != 0) return@withContext null
+            service.readProcStat().takeIf { it.startsWith("cpu ") && it.length <= 512 }
+        } catch (_: RemoteException) {
+            remote = null
+            null
+        } catch (_: RuntimeException) {
+            remote = null
+            null
+        }
+    }
+
+    fun isConnected(): Boolean = remote?.asBinder()?.pingBinder() == true
+}
