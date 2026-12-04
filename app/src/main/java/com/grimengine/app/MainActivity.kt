@@ -148,8 +148,6 @@ class MainActivity : ComponentActivity() {
                             .onFailure { DiagnosticsLogger.log(DiagnosticLevel.WARN, "GAME_SESSION", "Background-process stop failed for $packageName: ${it.javaClass.simpleName}") }
                     },
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
-                    onInspectAngle = { packageName -> shizukuCpuStatsClient.inspectAngle(packageName) },
-                    onSetAngleDriver = { packageName, driver -> shizukuCpuStatsClient.setAngleDriver(packageName, driver) }
                 )
             }
         }
@@ -178,8 +176,6 @@ private fun Dashboard(
     memorySummary: String,
     onStopBackgroundApp: (String) -> Unit,
     onRequestShizukuAccess: () -> Unit,
-    onInspectAngle: suspend (String) -> String?,
-    onSetAngleDriver: suspend (String, String) -> String?
 ) {
     val context = LocalContext.current
     var diagnosticsCopied by remember { mutableStateOf(false) }
@@ -189,11 +185,6 @@ private fun Dashboard(
     var gameSearch by remember { mutableStateOf("") }
     var gameLaunchStatus by remember { mutableStateOf("") }
     var gamesLoading by remember { mutableStateOf(true) }
-    var angleBusy by remember { mutableStateOf(false) }
-    var angleStatus by remember { mutableStateOf("INSPECT SELECTED GAME") }
-    var angleReport by remember { mutableStateOf<String?>(null) }
-    var pendingAngleDriver by remember { mutableStateOf<String?>(null) }
-    val angleScope = rememberCoroutineScope()
     LaunchedEffect(context) {
         gamesLoading = true
         installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }
@@ -277,7 +268,7 @@ private fun Dashboard(
                     )
                 }
                 Text(
-                    "Shizuku UserService exposes fixed CPU telemetry and per-game ANGLE settings only. No arbitrary shell command is accepted.",
+                    "Shizuku UserService exposes fixed-path read-only CPU telemetry only. No arbitrary shell command is accepted.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
@@ -355,7 +346,7 @@ private fun Dashboard(
                         filteredGames.forEach { game -> DropdownMenuItem(text = { Row(verticalAlignment = Alignment.CenterVertically) {
                             Image(game.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(10.dp))
                             Column { Text(game.label, color = Primary, fontSize = 11.sp); Text(game.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace); Text(if (game.isGame) "ANDROID GAME" else "LAUNCHABLE APP", color = Brass, fontSize = 7.sp, fontFamily = FontFamily.Monospace) }
-                        } }, onClick = { gamePackage = game.packageName; gamePickerExpanded = false; angleReport = null; angleStatus = "GAME SELECTED — INSPECT ANGLE SUPPORT" }) }
+                        } }, onClick = { gamePackage = game.packageName; gamePickerExpanded = false }) }
                     }
                 }
                 if (gamesLoading) Text("SCANNING INSTALLED GAMES...", color = Muted, fontSize = 9.sp) else Text("${installedGames.size} LAUNCHABLE APPS FOUND", color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
@@ -388,86 +379,21 @@ private fun Dashboard(
                 Text("RAM is reported, not artificially cleared. Android reclaims cached memory automatically; repeated killing can increase battery use and reload times.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
             }
 
-            Section("08", "ANGLE GRAPHICS DRIVER")
+            Section("08", "GRAPHICS API SUPPORT")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Text("PER-GAME OPENGL ES DRIVER SELECTION", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                Button(
-                    onClick = {
-                        angleScope.launch {
-                            angleBusy = true
-                            angleReport = onInspectAngle(gamePackage)
-                            angleStatus = angleReport ?: "SHIZUKU USER SERVICE NOT CONNECTED"
-                            DiagnosticsLogger.log(DiagnosticLevel.INFO, "ANGLE", "Inspected per-game ANGLE settings")
-                            angleBusy = false
-                        }
-                    },
-                    enabled = !angleBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
-                ) { Text(if (angleBusy) "CHECKING..." else "INSPECT ANGLE SUPPORT", fontSize = 9.sp) }
-                angleReport?.let { Text(it, color = Muted, fontSize = 9.sp, lineHeight = 14.sp) }
-                Text(angleStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Button(
-                        onClick = { pendingAngleDriver = "angle" },
-                        enabled = !angleBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
-                    ) { Text("USE ANGLE", fontSize = 9.sp) }
-                    Button(
-                        onClick = { pendingAngleDriver = "default" },
-                        enabled = !angleBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
-                    ) { Text("RESTORE DEFAULT", fontSize = 9.sp) }
-                }
+                Text("VULKAN / OPENGL CAPABILITIES", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(graphicsApiSummary(context), color = Brass, fontSize = 10.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace)
                 Text(
-                    "ANGLE selection applies only to the selected package and only affects OpenGL ES apps. The game must be fully restarted. Vulkan games are not switched. Global ANGLE mode is never enabled.",
+                    "Read-only hardware/API capability report. GRIMENGINE does not force a renderer, inject graphics patches, or change global system properties. The active renderer is selected by each game and firmware.",
                     color = Muted, fontSize = 9.sp, lineHeight = 14.sp
                 )
-            }
-            if (pendingAngleDriver != null) {
-                val targetDriver = pendingAngleDriver!!
-                AlertDialog(
-                    onDismissRequest = { pendingAngleDriver = null },
-                    title = { Text(if (targetDriver == "angle") "ENABLE ANGLE FOR THIS GAME?" else "RESTORE DEFAULT GRAPHICS DRIVER?") },
-                    text = {
-                        Text(
-                            "Package: " + gamePackage + "\nDriver: " + targetDriver.uppercase() +
-                                "\n\nOnly this game's OpenGL ES driver preference will change. Existing preferences for other apps are preserved. Restart the game to test it.",
-                            color = Primary
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            pendingAngleDriver = null
-                            angleScope.launch {
-                                angleBusy = true
-                                val result = onSetAngleDriver(gamePackage, targetDriver)
-                                val verified = onInspectAngle(gamePackage)
-                                angleReport = verified
-                                angleStatus = when {
-                                    result?.startsWith("OK|") == true && verified?.contains("driver=" + targetDriver) == true ->
-                                        "VERIFIED: " + targetDriver.uppercase() + " — RESTART GAME"
-                                    result?.startsWith("ERROR|ANGLE_PACKAGE_NOT_FOUND") == true ->
-                                        "ANGLE NOT INSTALLED ON THIS FIRMWARE"
-                                    result?.startsWith("ERROR|") == true -> result
-                                    else -> "CHANGE NOT VERIFIED: " + (result ?: "SERVICE UNAVAILABLE")
-                                }
-                                DiagnosticsLogger.log(
-                                    if (angleStatus.startsWith("VERIFIED")) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
-                                    "ANGLE",
-                                    "package=" + gamePackage + " driver=" + targetDriver + " result=" + angleStatus
-                                )
-                                angleBusy = false
-                            }
-                        }) { Text("APPLY") }
-                    },
-                    dismissButton = { TextButton(onClick = { pendingAngleDriver = null }) { Text("CANCEL") } }
+                Text(
+                    "Adaptive render resolution cannot be imposed on arbitrary third-party games from a normal Android app. It requires a game-side SDK/plugin or official per-game intervention support.",
+                    color = Muted, fontSize = 9.sp, lineHeight = 14.sp
                 )
             }
 
@@ -552,6 +478,18 @@ private fun Dashboard(
             }
         }
     }
+}
+
+private fun graphicsApiSummary(context: Context): String {
+    val manager = context.getSystemService(ActivityManager::class.java)
+    val glVersion = manager?.deviceConfigurationInfo?.reqGlEsVersion ?: 0
+    val glMajor = (glVersion shr 16) and 0xffff
+    val glMinor = glVersion and 0xffff
+    val features = context.packageManager.systemAvailableFeatures
+    val vulkanLevel = features.firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL }?.version
+    val vulkanVersion = features.firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION }?.version
+    val vulkan = if (vulkanLevel != null) "SUPPORTED · level=$vulkanLevel · version=${vulkanVersion ?: "UNKNOWN"}" else "NOT DECLARED BY FIRMWARE"
+    return "OPENGL ES $glMajor.$glMinor\\nVULKAN: $vulkan"
 }
 
 private fun readMemorySummary(context: Context): String {
