@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
             var adaptivePolicyTitle by remember { mutableStateOf("ADAPTIVE POLICY · WAITING") }
             var adaptivePolicyDetail by remember { mutableStateOf("Waiting for observed per-core telemetry.") }
             var cpuClusterSummary by remember { mutableStateOf("PER-CORE CPU TELEMETRY · WAITING FOR SHIZUKU") }
+            var cpuCoreSampleCount by remember { mutableIntStateOf(0) }
+            var adaptiveInputStatus by remember { mutableStateOf("WAITING_FOR_FIRST_SAMPLE") }
             var adaptiveEnabled by remember { mutableStateOf(true) }
             val gameScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
@@ -145,6 +147,12 @@ class MainActivity : ComponentActivity() {
                     val privilegedCpuSample = shizukuCpuStatsClient.readProcStat()
                     val topologyPayload = shizukuCpuStatsClient.readCpuTopology()
                     val coreReadings = cpuClusterMonitor.update(topologyPayload)
+                    cpuCoreSampleCount = cpuClusterMonitor.observedSampleCount
+                    if (topologyPayload == null) {
+                        DiagnosticsLogger.log(DiagnosticLevel.WARN, "CPU_TOPOLOGY", "Topology read failed; reason=" + shizukuCpuStatsClient.lastTopologyReadStatus + ", binderConnected=" + shizukuCpuStatsClient.isConnected())
+                    } else {
+                        DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "CPU_TOPOLOGY", "Topology payload accepted; cores=" + cpuClusterMonitor.validCoreCount + ", sampleState=" + cpuClusterMonitor.lastUpdateStatus)
+                    }
                     cpuClusterSummary = if (coreReadings.isEmpty()) "PER-CORE CPU TELEMETRY UNAVAILABLE" else coreReadings.take(12).joinToString("   ") { core ->
                         "CPU${core.id} ${core.utilizationPercent?.let { "$it%" } ?: "BASELINE"} · ${core.frequencyMhz?.let { "${it}MHz" } ?: "FREQ N/A"}"
                     }
@@ -159,6 +167,13 @@ class MainActivity : ComponentActivity() {
                     memorySummary = withContext(Dispatchers.IO) { readMemorySummary(applicationContext) }
                     val memoryPressure = withContext(Dispatchers.IO) { MemoryPressureMonitor.inspect(applicationContext) }
                     memoryPressureSummary = memoryPressure.summary()
+                    adaptiveInputStatus = when {
+                        snapshot.thermalStatus.state.name != "OBSERVED" -> "THERMAL_INPUT_UNVERIFIED"
+                        cpuClusterMonitor.lastUpdateStatus == "NO_PAYLOAD" -> "CPU_TOPOLOGY_UNAVAILABLE:" + shizukuCpuStatsClient.lastTopologyReadStatus
+                        cpuClusterMonitor.lastUpdateStatus == "BASELINE" -> "WAITING_FOR_SECOND_CPU_SAMPLE"
+                        cpuClusterMonitor.lastUpdateStatus == "OBSERVED" -> "CPU_AND_THERMAL_INPUTS_OBSERVED"
+                        else -> "CPU_TOPOLOGY_INVALID:" + cpuClusterMonitor.lastUpdateStatus
+                    }
                     if (adaptiveEnabled) {
                         val policyDecision = adaptiveCpuPolicy.evaluate(
                             cores = coreReadings,
@@ -196,6 +211,11 @@ class MainActivity : ComponentActivity() {
                     memoryPressureSummary = memoryPressureSummary,
                     storageSummary = storageSummary,
                     cpuClusterSummary = cpuClusterSummary,
+                    cpuTopologyStatus = shizukuCpuStatsClient.lastTopologyReadStatus,
+                    cpuCoreSampleStatus = cpuClusterMonitor.lastUpdateStatus,
+                    cpuCoreCount = cpuClusterMonitor.validCoreCount,
+                    cpuCoreSampleCount = cpuCoreSampleCount,
+                    adaptiveInputStatus = adaptiveInputStatus,
                     onStopBackgroundApp = { packageName ->
                         runCatching { getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName) }
                             .onSuccess { DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_SESSION", "Requested background-process stop for $packageName") }
@@ -235,6 +255,11 @@ private fun Dashboard(
     memoryPressureSummary: String,
     storageSummary: String,
     cpuClusterSummary: String,
+    cpuTopologyStatus: String,
+    cpuCoreSampleStatus: String,
+    cpuCoreCount: Int,
+    cpuCoreSampleCount: Int,
+    adaptiveInputStatus: String,
     onStopBackgroundApp: (String) -> Unit,
     onRequestShizukuAccess: () -> Unit,
 ) {
@@ -542,7 +567,13 @@ private fun Dashboard(
                                 "telemetry_source" to data.sourceLabel,
                                 "battery_saver" to batterySaverEnabled.toString(),
                                 "memory_summary" to memorySummary,
-                                "memory_pressure" to memoryPressureSummary
+                                "memory_pressure" to memoryPressureSummary,
+                                "cpu_topology_status" to cpuTopologyStatus,
+                                "cpu_core_count" to cpuCoreCount.toString(),
+                                "cpu_core_sample_status" to cpuCoreSampleStatus,
+                                "cpu_core_read_error" to if (cpuTopologyStatus == "OK") "NONE" else cpuTopologyStatus,
+                                "adaptive_policy_input_status" to adaptiveInputStatus,
+                                "adaptive_policy_sample_count" to cpuCoreSampleCount.toString()
                             ),
                             access = linkedMapOf(
                                 "root_status" to "DISABLED_BY_PRODUCT_CONFIGURATION",
