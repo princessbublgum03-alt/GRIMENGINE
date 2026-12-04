@@ -357,7 +357,7 @@ private fun Dashboard(
                 if (gameLaunchStatus.isNotBlank()) Text(gameLaunchStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(gamePackage.ifBlank { "PACKAGE NOT SELECTED" }, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { angleScope.launch { gamesLoading = true; installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }; gamesLoading = false } }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
+                    TextButton(onClick = { gameScope.launch { gamesLoading = true; installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }; gamesLoading = false } }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
                 }
             }
 
