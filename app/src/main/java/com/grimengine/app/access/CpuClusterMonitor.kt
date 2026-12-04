@@ -23,8 +23,8 @@ class CpuClusterMonitor {
 
     @Synchronized
     fun update(payload: String?): List<CoreReading> {
-        if (payload.isNullOrBlank()) { lastUpdateStatus = "NO_PAYLOAD"; validCoreCount = 0; return emptyList() }
-        if (payload.length > 8192) { lastUpdateStatus = "PAYLOAD_TOO_LARGE"; validCoreCount = 0; return emptyList() }
+        if (payload.isNullOrBlank()) { lastUpdateStatus = "NO_PAYLOAD"; validCoreCount = 0; observedSampleCount = 0; return emptyList() }
+        if (payload.length > 8192) { lastUpdateStatus = "PAYLOAD_TOO_LARGE"; validCoreCount = 0; observedSampleCount = 0; return emptyList() }
         val current = linkedMapOf<Int, Counters>()
         val frequencies = mutableMapOf<Int, Int?>()
         payload.lineSequence().take(32).forEach { line ->
@@ -39,7 +39,7 @@ class CpuClusterMonitor {
             val khz = parts[2].toLongOrNull()
             frequencies[id] = khz?.takeIf { it in 100_000L..8_000_000L }?.div(1000L)?.toInt()
         }
-        if (current.isEmpty()) { lastUpdateStatus = "NO_VALID_CPU_LINES"; validCoreCount = 0; return emptyList() }
+        if (current.isEmpty()) { lastUpdateStatus = "NO_VALID_CPU_LINES"; validCoreCount = 0; observedSampleCount = 0; return emptyList() }
         val result = current.map { (id, counters) ->
             val old = previous[id]
             val totalDelta = old?.let { counters.total - it.total } ?: 0L
