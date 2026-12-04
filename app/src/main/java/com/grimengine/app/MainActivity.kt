@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.app.Activity
 import android.app.ActivityManager
 import android.graphics.Bitmap
@@ -116,7 +117,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
             var adaptiveEnabled by remember { mutableStateOf(true) }
-            val coroutineScope = rememberCoroutineScope()
+            val gameScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             var memorySummary by remember { mutableStateOf(readMemorySummary(applicationContext)) }
             LaunchedEffect(Unit) {
