@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.grimengine.app.graphics.FrameCaptureService
+import com.grimengine.app.graphics.GraphicsCapabilityProbe
 import com.grimengine.app.access.CapabilityStatus
 import com.grimengine.app.access.DeviceCapabilityRegistry
 import com.grimengine.app.access.ShizukuAccessController
@@ -197,6 +198,10 @@ private fun Dashboard(
     val context = LocalContext.current
     val gameScope = rememberCoroutineScope()
     var captureStatus by remember { mutableStateOf("IDLE · CONSENT REQUIRED") }
+    var graphicsSummary by remember { mutableStateOf("PROBING GRAPHICS RUNTIME · READ ONLY") }
+    LaunchedEffect(context) {
+        graphicsSummary = withContext(Dispatchers.IO) { runCatching { GraphicsCapabilityProbe.inspect(context).summary() }.getOrElse { "GRAPHICS PROBE UNAVAILABLE · ${it.javaClass.simpleName}" } }
+    }
     val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val serviceIntent = Intent(context, FrameCaptureService::class.java).apply {
@@ -421,7 +426,7 @@ private fun Dashboard(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Text("VULKAN / OPENGL CAPABILITIES", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                Text(graphicsApiSummary(context), color = Brass, fontSize = 10.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace)
+                Text(graphicsSummary, color = Brass, fontSize = 10.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace)
                 Text(
                     "Read-only hardware/API capability report. GRIMENGINE does not force a renderer, inject graphics patches, or change global system properties. The active renderer is selected by each game and firmware.",
                     color = Muted, fontSize = 9.sp, lineHeight = 14.sp
@@ -533,18 +538,6 @@ private fun Dashboard(
             }
         }
     }
-}
-
-private fun graphicsApiSummary(context: Context): String {
-    val manager = context.getSystemService(ActivityManager::class.java)
-    val glVersion = manager?.deviceConfigurationInfo?.reqGlEsVersion ?: 0
-    val glMajor = (glVersion shr 16) and 0xffff
-    val glMinor = glVersion and 0xffff
-    val features = context.packageManager.systemAvailableFeatures
-    val vulkanLevel = features.firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL }?.version
-    val vulkanVersion = features.firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION }?.version
-    val vulkan = if (vulkanLevel != null) "SUPPORTED · level=$vulkanLevel · version=${vulkanVersion ?: "UNKNOWN"}" else "NOT DECLARED BY FIRMWARE"
-    return "OPENGL ES $glMajor.$glMinor\\nVULKAN: $vulkan"
 }
 
 private fun readMemorySummary(context: Context): String {
