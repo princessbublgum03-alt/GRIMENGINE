@@ -18,6 +18,8 @@ class ShizukuCpuStatsClient(context: Context) {
     private val appContext = context.applicationContext
     @Volatile private var remote: IGrimCpuService? = null
     @Volatile private var bindRequested = false
+    @Volatile var lastReadStatus: String = "NOT_READ_YET"
+        private set
 
     private val args = Shizuku.UserServiceArgs(
         ComponentName(appContext, GrimCpuUserService::class.java)
@@ -85,17 +87,30 @@ class ShizukuCpuStatsClient(context: Context) {
     suspend fun readProcStat(): String? = withContext(Dispatchers.IO) {
         val service = remote
         if (service == null) {
+            lastReadStatus = "SERVICE_NOT_CONNECTED"
             reconnect()
             return@withContext null
         }
         try {
             val uid = service.getProcessUid()
-            if (uid != 2000 && uid != 0) return@withContext null
-            service.readProcStat().takeIf { it.startsWith("cpu ") && it.length <= 512 }
-        } catch (_: RemoteException) {
+            if (uid != 2000 && uid != 0) {
+                lastReadStatus = "UNTRUSTED_SERVICE_UID:$uid"
+                return@withContext null
+            }
+            val sample = service.readProcStat()
+            if (sample.startsWith("cpu ") && sample.length <= 512) {
+                lastReadStatus = "OK"
+                sample
+            } else {
+                lastReadStatus = "INVALID_PROC_STAT_RESPONSE"
+                null
+            }
+        } catch (error: RemoteException) {
+            lastReadStatus = "REMOTE_EXCEPTION:" + error.javaClass.simpleName
             reconnect()
             null
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            lastReadStatus = "SERVICE_EXCEPTION:" + error.javaClass.simpleName
             reconnect()
             null
         }
