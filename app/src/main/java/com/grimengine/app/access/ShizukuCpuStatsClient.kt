@@ -27,7 +27,7 @@ class ShizukuCpuStatsClient(context: Context) {
         .daemon(false)
         .processNameSuffix("grim-cpu")
         .tag("grimengine-cpu-readonly")
-        .version(3)
+        .version(4)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -146,12 +146,12 @@ class ShizukuCpuStatsClient(context: Context) {
     }
 
 
-    suspend fun applyAllCoreAffinity(packageName: String): String? = withContext(Dispatchers.IO) {
+    suspend fun inspectAngle(packageName: String): String? = withContext(Dispatchers.IO) {
         val service = remote ?: return@withContext null
         try {
             val uid = service.getProcessUid()
             if (uid != 2000 && uid != 0) return@withContext "ERROR|UNTRUSTED_SERVICE_UID"
-            service.applyAllCoreAffinity(packageName).take(2048)
+            service.inspectAngle(packageName).take(4096)
         } catch (_: RemoteException) {
             remote = null
             null
@@ -160,12 +160,13 @@ class ShizukuCpuStatsClient(context: Context) {
         }
     }
 
-    suspend fun restoreCpuAffinity(packageName: String): String? = withContext(Dispatchers.IO) {
+    suspend fun setAngleDriver(packageName: String, driver: String): String? = withContext(Dispatchers.IO) {
+        if (driver != "angle" && driver != "default") return@withContext "ERROR|DRIVER_NOT_ALLOWED"
         val service = remote ?: return@withContext null
         try {
             val uid = service.getProcessUid()
             if (uid != 2000 && uid != 0) return@withContext "ERROR|UNTRUSTED_SERVICE_UID"
-            service.restoreCpuAffinity(packageName).take(2048)
+            service.setAngleDriver(packageName, driver).take(4096)
         } catch (_: RemoteException) {
             remote = null
             null
