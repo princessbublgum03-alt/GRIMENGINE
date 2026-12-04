@@ -124,6 +124,9 @@ class MainActivity : ComponentActivity() {
             var memorySummary by remember { mutableStateOf(readMemorySummary(applicationContext)) }
             var storageSummary by remember { mutableStateOf(readStorageSummary(applicationContext)) }
             LaunchedEffect(Unit) {
+                var lastStorageCheckMs = 0L
+                storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
+                lastStorageCheckMs = System.currentTimeMillis()
                 while (true) {
                     delay(5_000)
                     val privilegedCpuSample = shizukuCpuStatsClient.readProcStat()
@@ -136,7 +139,10 @@ class MainActivity : ComponentActivity() {
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                     memorySummary = readMemorySummary(applicationContext)
-                    storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
+                    if (System.currentTimeMillis() - lastStorageCheckMs >= 60_000L) {
+                        storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
+                        lastStorageCheckMs = System.currentTimeMillis()
+                    }
                 }
             }
             MaterialTheme(colorScheme = darkColorScheme(
