@@ -222,8 +222,9 @@ private fun Dashboard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Metric("CPU FREQUENCY", data.cpuFrequency.display, Modifier.weight(1f))
-                Metric("TELEMETRY MODE", "READ ONLY", Modifier.weight(1f))
+                Metric("GPU FREQUENCY", data.gpuFrequency.display, Modifier.weight(1f))
             }
+            Text("GPU frequency is shown only when a GPU/Mali device advertises a valid current-frequency value through Linux devfreq. No vendor path or estimated clock is used.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
             Text("CPU load is calculated from consecutive /proc/stat samples. When app access is blocked, a fixed-path read-only Shizuku UserService can provide the counters. CPU frequency is read from CPUFreq nodes; game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
 
             Section("03", "ACCESS")
@@ -406,6 +407,7 @@ private fun Dashboard(
                                 "fps" to "${data.fps.value} | ${data.fps.state} | source=${data.fps.source} | reason=${data.fps.reason}",
                                 "cpu_load" to "${data.cpu.value} | ${data.cpu.state} | source=${data.cpu.source} | reason=${data.cpu.reason}",
                                 "cpu_frequency" to "${data.cpuFrequency.value} | ${data.cpuFrequency.state} | source=${data.cpuFrequency.source} | reason=${data.cpuFrequency.reason}",
+                                "gpu_frequency" to "${data.gpuFrequency.value} | ${data.gpuFrequency.state} | source=${data.gpuFrequency.source} | reason=${data.gpuFrequency.reason}",
                                 "telemetry_source" to data.sourceLabel,
                                 "battery_saver" to batterySaverEnabled.toString()
                             ),
