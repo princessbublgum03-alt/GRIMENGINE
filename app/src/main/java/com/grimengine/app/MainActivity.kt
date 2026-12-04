@@ -197,6 +197,8 @@ private fun Dashboard(
     var gamePackage by remember { mutableStateOf("") }
     var installedGames by remember { mutableStateOf<List<InstalledGame>>(emptyList()) }
     var gamePickerExpanded by remember { mutableStateOf(false) }
+    var gameSearch by remember { mutableStateOf("") }
+    var gameLaunchStatus by remember { mutableStateOf("") }
     var gamesLoading by remember { mutableStateOf(true) }
     var gameModeReport by remember { mutableStateOf<String?>(null) }
     var gameModeStatus by remember { mutableStateOf("INSPECT A GAME PACKAGE FIRST") }
@@ -447,6 +449,18 @@ private fun Dashboard(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Text("SELECT INSTALLED GAME", color = Muted, fontSize = 9.sp)
+                OutlinedTextField(
+                    value = gameSearch,
+                    onValueChange = { gameSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Search installed games", color = Muted) },
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Primary, fontSize = 11.sp)
+                )
+                val filteredGames = installedGames.filter {
+                    gameSearch.isBlank() || it.label.contains(gameSearch, ignoreCase = true) ||
+                        it.packageName.contains(gameSearch, ignoreCase = true)
+                }
                 Box {
                     Button(
                         onClick = { gamePickerExpanded = true },
@@ -500,6 +514,24 @@ private fun Dashboard(
                 if (gamesLoading) Text("SCANNING INSTALLED GAMES...", color = Muted, fontSize = 9.sp)
                 else if (installedGames.isEmpty()) Text("NO LAUNCHABLE GAMES DETECTED. Android may not mark installed games as GAME category.", color = Brass, fontSize = 9.sp, lineHeight = 14.sp)
                 else Text("${installedGames.size} INSTALLED GAMES FOUND", color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                Button(
+                    onClick = {
+                        val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(gamePackage) }.getOrNull()
+                        if (launchIntent == null) {
+                            gameLaunchStatus = "NO LAUNCHER ACTIVITY FOR THIS PACKAGE"
+                        } else {
+                            runCatching { context.startActivity(launchIntent) }
+                                .onSuccess { gameLaunchStatus = "LAUNCH REQUEST SENT: $gamePackage" }
+                                .onFailure { gameLaunchStatus = "LAUNCH FAILED: ${it.javaClass.simpleName}" }
+                        }
+                    },
+                    enabled = gamePackage.isNotBlank() && installedGames.any { it.packageName == gamePackage },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                ) { Text("LAUNCH SELECTED GAME", fontSize = 10.sp, letterSpacing = .5.sp) }
+                if (gameLaunchStatus.isNotBlank()) {
+                    Text(gameLaunchStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(gamePackage.ifBlank { "PACKAGE NOT SELECTED" }, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
