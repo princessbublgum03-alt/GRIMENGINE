@@ -48,7 +48,7 @@ object GraphicsCapabilityProbe {
         return GraphicsCapabilities(
             manufacturer = Build.MANUFACTURER.orEmpty(),
             model = Build.MODEL.orEmpty(),
-            soc = listOf(Build.SOC_MANUFACTURER, Build.SOC_MODEL).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { "NOT REPORTED" },
+            soc = if (Build.VERSION.SDK_INT >= 31) listOf(Build.SOC_MANUFACTURER, Build.SOC_MODEL).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { "NOT REPORTED" } else "NOT EXPOSED BY THIS ANDROID API",
             androidApi = Build.VERSION.SDK_INT,
             glesRequirement = glesRequirement,
             glVendor = runtime[0],
