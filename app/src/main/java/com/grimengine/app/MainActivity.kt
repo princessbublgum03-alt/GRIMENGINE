@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
             val gameScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             var memorySummary by remember { mutableStateOf(readMemorySummary(applicationContext)) }
-            var storageSummary by remember { mutableStateOf(readStorageSummary(applicationContext)) }
+            var storageSummary by remember { mutableStateOf("CHECKING STORAGE · READ ONLY") }
             LaunchedEffect(Unit) {
                 var lastStorageCheckMs = 0L
                 storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
