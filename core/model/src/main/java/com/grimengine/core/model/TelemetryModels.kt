@@ -27,5 +27,6 @@ data class DeviceSnapshot(
     val fps: Reading<Int>,
     val cpu: Reading<String>,
     val cpuFrequency: Reading<String>,
+    val gpuFrequency: Reading<String>,
     val sourceLabel: String
 )
