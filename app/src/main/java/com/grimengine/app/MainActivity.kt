@@ -159,15 +159,20 @@ class MainActivity : ComponentActivity() {
                     memorySummary = withContext(Dispatchers.IO) { readMemorySummary(applicationContext) }
                     val memoryPressure = withContext(Dispatchers.IO) { MemoryPressureMonitor.inspect(applicationContext) }
                     memoryPressureSummary = memoryPressure.summary()
-                    val policyDecision = adaptiveCpuPolicy.evaluate(
-                        cores = coreReadings,
-                        thermalStatus = snapshot.thermalStatus.value,
-                        thermalObserved = snapshot.thermalStatus.state.name == "OBSERVED",
-                        batterySaver = batterySaverEnabled,
-                        memoryPressure = memoryPressure.level.name
-                    )
-                    adaptivePolicyTitle = policyDecision.title
-                    adaptivePolicyDetail = policyDecision.detail
+                    if (adaptiveEnabled) {
+                        val policyDecision = adaptiveCpuPolicy.evaluate(
+                            cores = coreReadings,
+                            thermalStatus = snapshot.thermalStatus.value,
+                            thermalObserved = snapshot.thermalStatus.state.name == "OBSERVED",
+                            batterySaver = batterySaverEnabled,
+                            memoryPressure = memoryPressure.level.name
+                        )
+                        adaptivePolicyTitle = policyDecision.title
+                        adaptivePolicyDetail = policyDecision.detail
+                    } else {
+                        adaptivePolicyTitle = "ADAPTIVE CONTROL OFF"
+                        adaptivePolicyDetail = "Telemetry remains visible; adaptive policy evaluation is paused."
+                    }
                     if (System.currentTimeMillis() - lastStorageCheckMs >= 60_000L) {
                         storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
                         lastStorageCheckMs = System.currentTimeMillis()
@@ -367,7 +372,7 @@ private fun Dashboard(
                 }
                 Text(adaptiveDecision.first, color = Primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(adaptiveDecision.second, color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
-                Text("Inputs: observed CPU load, thermal status, battery level and Android battery-saver state. Missing telemetry is treated as unknown, never as a safe value.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                Text("Inputs: per-core CPU utilization, Android thermal status, battery-saver state and memory pressure. Missing telemetry is treated as unknown, never as a safe value.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
                 Text("Supervision and safety decisions only. No CPU/GPU clocks, governors, affinity or Android Game Mode are changed.", color = Brass, fontSize = 9.sp, lineHeight = 14.sp)
             }
 
