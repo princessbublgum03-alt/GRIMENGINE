@@ -32,17 +32,36 @@ class GrimCpuUserService : IGrimCpuService.Stub() {
     @Synchronized
     override fun inspectAngle(packageName: String): String {
         validatePackageName(packageName)
-        val packages = csv(readSetting("angle_gl_driver_selection_pkgs"))
-        val values = csv(readSetting("angle_gl_driver_selection_values"))
-        if (packages.size != values.size) return "ERROR|ANGLE_SETTINGS_MISMATCH"
+        val packageSetting = readSetting("angle_gl_driver_selection_pkgs")
+        val valueSetting = readSetting("angle_gl_driver_selection_values")
+        if (packageSetting == null || valueSetting == null) {
+            return "ERROR|ANGLE_SETTINGS_READ_FAILED|packages=" +
+                settingDiagnostic(packageSetting) + "|values=" + settingDiagnostic(valueSetting)
+        }
+        val packages = csv(packageSetting)
+        val values = csv(valueSetting)
+        if (packages.size != values.size) {
+            return "ERROR|ANGLE_SETTINGS_MISMATCH|packages_count=" + packages.size +
+                "|values_count=" + values.size + "|packages_raw=" + safeField(packageSetting) +
+                "|values_raw=" + safeField(valueSetting)
+        }
+        if (packages.distinct().size != packages.size ||
+            packages.any { !PACKAGE_NAME.matches(it) } ||
+            values.any { it !in setOf("angle", "native") }) {
+            return "ERROR|ANGLE_SETTINGS_INVALID|packages_count=" + packages.size +
+                "|values_count=" + values.size + "|packages_raw=" + safeField(packageSetting) +
+                "|values_raw=" + safeField(valueSetting)
+        }
         val index = packages.indexOf(packageName)
         val driver = if (index >= 0) values[index] else "default"
         val anglePackage = listOf("org.chromium.angle", "com.android.angle").firstOrNull {
             runCommand(listOf("/system/bin/pm", "path", it)).startsWith("0|package:")
         } ?: "NOT_FOUND"
+        val global = readSetting("angle_gl_driver_all_angle")
         return "OK|package=" + packageName + "|driver=" + driver +
             "|angle_package=" + anglePackage +
-            "|global_all_angle=" + readSetting("angle_gl_driver_all_angle")
+            "|global_all_angle=" + (global ?: "UNREADABLE") +
+            "|packages_count=" + packages.size + "|values_count=" + values.size
     }
 
     @Synchronized
@@ -58,9 +77,21 @@ class GrimCpuUserService : IGrimCpuService.Stub() {
 
         val oldPackages = readSetting("angle_gl_driver_selection_pkgs")
         val oldValues = readSetting("angle_gl_driver_selection_values")
+        if (oldPackages == null || oldValues == null) return "ERROR|ANGLE_SETTINGS_READ_FAILED"
         val packages = csv(oldPackages)
         val values = csv(oldValues)
-        if (packages.size != values.size) return "ERROR|ANGLE_SETTINGS_MISMATCH"
+        if (packages.size != values.size) {
+            return "ERROR|ANGLE_SETTINGS_MISMATCH|packages_count=" + packages.size +
+                "|values_count=" + values.size + "|packages_raw=" + safeField(oldPackages) +
+                "|values_raw=" + safeField(oldValues)
+        }
+        if (packages.distinct().size != packages.size ||
+            packages.any { !PACKAGE_NAME.matches(it) } ||
+            values.any { it !in setOf("angle", "native") }) {
+            return "ERROR|ANGLE_SETTINGS_INVALID|packages_count=" + packages.size +
+                "|values_count=" + values.size + "|packages_raw=" + safeField(oldPackages) +
+                "|values_raw=" + safeField(oldValues)
+        }
 
         val newPackages = packages.toMutableList()
         val newValues = values.toMutableList()
@@ -101,12 +132,19 @@ class GrimCpuUserService : IGrimCpuService.Stub() {
             "|verified=true|restart_game_required=true"
     }
 
-    private fun readSetting(key: String): String {
+    /** null means the command failed; an empty string means the key is absent. */
+    private fun readSetting(key: String): String? {
         val result = runCommand(listOf("/system/bin/settings", "get", "global", key))
-        if (!result.startsWith("0|")) return ""
+        if (!result.startsWith("0|")) return null
         val value = result.substringAfter('|').trim()
         return if (value == "null") "" else value
     }
+
+    private fun settingDiagnostic(value: String?): String =
+        if (value == null) "READ_FAILED" else safeField(value)
+
+    private fun safeField(value: String): String =
+        value.replace('|', '_').replace(',', ';').take(512)
 
     private fun writeSetting(key: String, value: String): Boolean {
         val args = if (value.isBlank()) listOf("/system/bin/settings", "delete", "global", key)
