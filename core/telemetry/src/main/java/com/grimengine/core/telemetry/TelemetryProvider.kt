@@ -22,6 +22,7 @@ interface TelemetryProvider {
  */
 class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider {
     private val cpuTelemetryReader = CpuTelemetryReader()
+    private val gpuTelemetryReader = GpuTelemetryReader()
     override fun snapshot(): DeviceSnapshot = snapshot(procStatContent = null)
 
     fun snapshot(procStatContent: String?): DeviceSnapshot {
@@ -91,6 +92,7 @@ class AndroidTelemetryProvider(private val context: Context) : TelemetryProvider
             fps = unavailable("No verified per-game frame-rate source connected"),
             cpu = cpuTelemetry.load,
             cpuFrequency = cpuTelemetry.frequency,
+            gpuFrequency = gpuTelemetryReader.read(),
             sourceLabel = if (procStatContent != null) "ANDROID PUBLIC APIs + SHIZUKU USER SERVICE" else "ANDROID PUBLIC APIs"
         )
     }
