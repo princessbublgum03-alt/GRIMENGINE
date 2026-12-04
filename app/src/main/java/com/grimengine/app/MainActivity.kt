@@ -43,7 +43,6 @@ import com.grimengine.app.access.DeviceCapabilityRegistry
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.app.access.ShizukuCpuStatsClient
-import com.grimengine.app.engine.RustPolicyBridge
 import com.grimengine.app.diagnostics.DiagnosticsLogger
 import com.grimengine.app.diagnostics.DiagnosticLevel
 import com.grimengine.core.model.DeviceSnapshot
@@ -110,7 +109,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
-            var requestedProfile by remember { mutableStateOf(RustPolicyBridge.Profile.BALANCED) }
+            var adaptiveEnabled by remember { mutableStateOf(true) }
             val coroutineScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             LaunchedEffect(Unit) {
@@ -134,13 +133,11 @@ class MainActivity : ComponentActivity() {
                 Dashboard(
                     data = snapshot,
                     capabilityRegistry = capabilityRegistry,
-                    requestedProfile = requestedProfile,
-                    onProfileSelected = { requestedProfile = it },
+                    adaptiveEnabled = adaptiveEnabled,
+                    onAdaptiveToggle = { adaptiveEnabled = !adaptiveEnabled },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
-                    onInspectGameModes = { packageName -> shizukuCpuStatsClient.listGameModes(packageName) },
-                    onSetGameMode = { packageName, mode -> shizukuCpuStatsClient.setGameMode(packageName, mode) },
                     onInspectAngle = { packageName -> shizukuCpuStatsClient.inspectAngle(packageName) },
                     onSetAngleDriver = { packageName, driver -> shizukuCpuStatsClient.setAngleDriver(packageName, driver) }
                 )
@@ -164,13 +161,11 @@ class MainActivity : ComponentActivity() {
 private fun Dashboard(
     data: DeviceSnapshot,
     capabilityRegistry: DeviceCapabilityRegistry,
-    requestedProfile: RustPolicyBridge.Profile,
-    onProfileSelected: (RustPolicyBridge.Profile) -> Unit,
     shizuku: ShizukuAccessState,
+    adaptiveEnabled: Boolean,
+    onAdaptiveToggle: () -> Unit,
     batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit,
-    onInspectGameModes: suspend (String) -> String?,
-    onSetGameMode: suspend (String, Int) -> String?,
     onInspectAngle: suspend (String) -> String?,
     onSetAngleDriver: suspend (String, String) -> String?
 ) {
@@ -182,55 +177,22 @@ private fun Dashboard(
     var gameSearch by remember { mutableStateOf("") }
     var gameLaunchStatus by remember { mutableStateOf("") }
     var gamesLoading by remember { mutableStateOf(true) }
-    var gameModeReport by remember { mutableStateOf<String?>(null) }
-    var gameModeStatus by remember { mutableStateOf("INSPECT A GAME PACKAGE FIRST") }
-    var gameModeBusy by remember { mutableStateOf(false) }
-    var originalGameMode by remember { mutableStateOf<Int?>(null) }
-    var availableGameModes by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var angleBusy by remember { mutableStateOf(false) }
     var angleStatus by remember { mutableStateOf("INSPECT SELECTED GAME") }
     var angleReport by remember { mutableStateOf<String?>(null) }
     var pendingAngleDriver by remember { mutableStateOf<String?>(null) }
-    var pendingGameMode by remember { mutableStateOf<Int?>(null) }
     val gameModeScope = rememberCoroutineScope()
     LaunchedEffect(context) {
         gamesLoading = true
         installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }
         gamesLoading = false
     }
-    val thermalLevel = when (data.thermalStatus.value?.uppercase()) {
-        "NORMAL" -> RustPolicyBridge.ThermalLevel.NOMINAL
-        "LIGHT" -> RustPolicyBridge.ThermalLevel.LIGHT
-        "MODERATE" -> RustPolicyBridge.ThermalLevel.MODERATE
-        "SEVERE" -> RustPolicyBridge.ThermalLevel.SEVERE
-        "CRITICAL" -> RustPolicyBridge.ThermalLevel.CRITICAL
-        "EMERGENCY" -> RustPolicyBridge.ThermalLevel.EMERGENCY
-        "SHUTDOWN" -> RustPolicyBridge.ThermalLevel.SHUTDOWN
-        else -> RustPolicyBridge.ThermalLevel.UNKNOWN
-    }
-    // Shizuku is the only privileged access backend exposed by GRIMENGINE.
-    val accessMode = RustPolicyBridge.AccessMode.SHIZUKU
+    val thermalStatus = data.thermalStatus.value?.uppercase() ?: "UNKNOWN"
+    val adaptiveDecision = adaptiveDecision(data, batterySaverEnabled, adaptiveEnabled)
+    val accessModeLabel = "SHIZUKU"
     val capabilities = remember(data, shizuku) {
         capabilityRegistry.discover(data, shizuku)
     }
-    val policyDecision = remember(
-        data.batteryLevel.value,
-        data.thermalStatus.value,
-        requestedProfile,
-        shizuku.permissionGranted,
-        shizuku.serverUid,
-        batterySaverEnabled
-    ) {
-        RustPolicyBridge.evaluate(
-            requestedProfile = requestedProfile,
-            accessMode = accessMode,
-            backendAuthorized = shizuku.permissionGranted && shizuku.binderConnected,
-            batteryPercent = data.batteryLevel.value,
-            batterySaverEnabled = batterySaverEnabled,
-            thermalLevel = thermalLevel
-        )
-    }
-
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -303,7 +265,7 @@ private fun Dashboard(
                     )
                 }
                 Text(
-                    "Shizuku UserService exposes fixed CPU telemetry, Android Game Mode and per-game ANGLE settings only. No arbitrary shell command is accepted.",
+                    "Shizuku UserService exposes fixed CPU telemetry and per-game ANGLE settings only. No arbitrary shell command is accepted.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
@@ -311,59 +273,22 @@ private fun Dashboard(
 
             }
 
-            Section("04", "STELLAR POLICY ENGINE")
+            Section("04", "ADAPTIVE CONTROL")
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("REQUESTED PROFILE", color = Muted, fontSize = 9.sp, letterSpacing = .8.sp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ProfileButton("BALANCED", requestedProfile == RustPolicyBridge.Profile.BALANCED, Modifier.weight(1f)) {
-                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "PROFILE", "Requested profile changed to BALANCED")
-                        onProfileSelected(RustPolicyBridge.Profile.BALANCED)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("AUTOMATIC TELEMETRY-BASED CONTROL", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (adaptiveEnabled) "MONITORING ENABLED" else "DISABLED", color = if (adaptiveEnabled) Brass else Muted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                     }
-                    ProfileButton("GAMING", requestedProfile == RustPolicyBridge.Profile.GAMING, Modifier.weight(1f)) {
-                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "PROFILE", "Requested profile changed to GAMING")
-                        onProfileSelected(RustPolicyBridge.Profile.GAMING)
-                    }
-                    ProfileButton("POWER SAVE", requestedProfile == RustPolicyBridge.Profile.POWER_SAVER, Modifier.weight(1f)) {
-                        DiagnosticsLogger.log(DiagnosticLevel.INFO, "PROFILE", "Requested profile changed to POWER_SAVER")
-                        onProfileSelected(RustPolicyBridge.Profile.POWER_SAVER)
-                    }
+                    Button(onClick = onAdaptiveToggle, colors = ButtonDefaults.buttonColors(containerColor = if (adaptiveEnabled) Red else Panel, contentColor = Primary)) { Text(if (adaptiveEnabled) "ON" else "OFF", fontSize = 10.sp) }
                 }
-                Text(
-                    if (RustPolicyBridge.nativeAvailable && policyDecision != null) "NATIVE POLICY CORE ONLINE" else "NATIVE POLICY CORE UNAVAILABLE",
-                    color = if (RustPolicyBridge.nativeAvailable && policyDecision != null) Brass else Red,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    policyDecision?.let { "RECOMMENDED PROFILE: ${it.recommendedProfile.name}" } ?: "Rust library is not packaged for this device ABI.",
-                    color = Primary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    policyDecision?.let {
-                        if (it.performanceIncreasesAllowed) "Thermal and battery safety checks permit considering performance increases"
-                        else "Performance increases blocked by current safety inputs"
-                    } ?: "Policy evaluation is unavailable; no recommendation is fabricated.",
-                    color = Muted,
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp
-                )
-                Text(
-                    policyDecision?.let { "POLICY REASON: ${policyReason(it.reasonCode)}" } ?: "POLICY REASON: UNAVAILABLE",
-                    color = Brass,
-                    fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    "Recommendation only. No kernel, governor, display or system setting is changed.",
-                    color = Muted,
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp
-                )
+                Text(adaptiveDecision.first, color = Primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(adaptiveDecision.second, color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+                Text("Inputs: observed CPU load, thermal status, battery level and Android battery-saver state. Missing telemetry is treated as unknown, never as a safe value.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                Text("Supervision and safety decisions only. No CPU/GPU clocks, governors, affinity or Android Game Mode are changed.", color = Brass, fontSize = 9.sp, lineHeight = 14.sp)
             }
 
-            Section("05", "STELLAR DEVICE CAPABILITIES")
+            Section("05", "STELLAR DEVICE CAPABILITIES")            Section("05", "STELLAR DEVICE CAPABILITIES")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -400,202 +325,40 @@ private fun Dashboard(
                 )
             }
 
-            Section("06", "ANDROID GAME MODE")
-            Column(
-                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
-                    .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
+            Section("06", "GAME SELECTION")
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("SELECT INSTALLED GAME", color = Muted, fontSize = 9.sp)
-                OutlinedTextField(
-                    value = gameSearch,
-                    onValueChange = { gameSearch = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("Search installed games", color = Muted) },
-                    textStyle = androidx.compose.ui.text.TextStyle(color = Primary, fontSize = 11.sp)
-                )
-                val filteredGames = installedGames.filter {
-                    gameSearch.isBlank() || it.label.contains(gameSearch, ignoreCase = true) ||
-                        it.packageName.contains(gameSearch, ignoreCase = true)
-                }
+                OutlinedTextField(value = gameSearch, onValueChange = { gameSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search installed games", color = Muted) }, textStyle = androidx.compose.ui.text.TextStyle(color = Primary, fontSize = 11.sp))
+                val filteredGames = installedGames.filter { gameSearch.isBlank() || it.label.contains(gameSearch, ignoreCase = true) || it.packageName.contains(gameSearch, ignoreCase = true) }
                 Box {
-                    Button(
-                        onClick = { gamePickerExpanded = true },
-                        enabled = !gamesLoading && filteredGames.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
-                    ) {
+                    Button(onClick = { gamePickerExpanded = true }, enabled = !gamesLoading && filteredGames.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)) {
                         val selected = installedGames.firstOrNull { it.packageName == gamePackage }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            if (selected != null) {
-                                Image(selected.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp))
-                                Spacer(Modifier.width(10.dp))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(selected?.label ?: if (gamePackage.isBlank()) "CHOOSE A GAME" else gamePackage, fontSize = 11.sp)
-                                if (selected != null) Text(selected.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-                            }
+                            if (selected != null) { Image(selected.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp)); Spacer(Modifier.width(10.dp)) }
+                            Column(Modifier.weight(1f)) { Text(selected?.label ?: if (gamePackage.isBlank()) "CHOOSE A GAME" else gamePackage, fontSize = 11.sp); if (selected != null) Text(selected.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace) }
                             Text("▼", color = Brass, fontSize = 11.sp)
                         }
                     }
-                    DropdownMenu(
-                        expanded = gamePickerExpanded,
-                        onDismissRequest = { gamePickerExpanded = false },
-                        modifier = Modifier.fillMaxWidth(.88f).heightIn(max = 360.dp).background(Panel)
-                    ) {
-                        filteredGames.forEach { game ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Image(game.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(34.dp))
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text(game.label, color = Primary, fontSize = 11.sp)
-                                            Text(game.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-                                            Text(if (game.isGame) "ANDROID GAME" else "LAUNCHABLE APP", color = Brass, fontSize = 7.sp, fontFamily = FontFamily.Monospace)
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    gamePackage = game.packageName
-                                    gamePickerExpanded = false
-                                    gameModeReport = null
-                                    originalGameMode = null
-                                    availableGameModes = emptySet()
-                                    gameModeStatus = "GAME SELECTED — INSPECT SUPPORTED MODES"
-                                }
-                            )
-                        }
+                    DropdownMenu(expanded = gamePickerExpanded, onDismissRequest = { gamePickerExpanded = false }, modifier = Modifier.fillMaxWidth(.88f).heightIn(max = 360.dp).background(Panel)) {
+                        filteredGames.forEach { game -> DropdownMenuItem(text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                            Image(game.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(34.dp)); Spacer(Modifier.width(10.dp))
+                            Column { Text(game.label, color = Primary, fontSize = 11.sp); Text(game.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace); Text(if (game.isGame) "ANDROID GAME" else "LAUNCHABLE APP", color = Brass, fontSize = 7.sp, fontFamily = FontFamily.Monospace) }
+                        } }, onClick = { gamePackage = game.packageName; gamePickerExpanded = false; angleReport = null; angleStatus = "GAME SELECTED — INSPECT ANGLE SUPPORT" }) }
                     }
                 }
-                if (gamesLoading) Text("SCANNING INSTALLED GAMES...", color = Muted, fontSize = 9.sp)
-                else if (installedGames.isEmpty()) Text("NO LAUNCHABLE GAMES DETECTED. Android may not mark installed games as GAME category.", color = Brass, fontSize = 9.sp, lineHeight = 14.sp)
-                else Text("${installedGames.size} INSTALLED GAMES FOUND", color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
-                Button(
-                    onClick = {
-                        val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(gamePackage) }.getOrNull()
-                        if (launchIntent == null) {
-                            gameLaunchStatus = "NO LAUNCHER ACTIVITY FOR THIS PACKAGE"
-                        } else {
-                            runCatching { context.startActivity(launchIntent) }
-                                .onSuccess { gameLaunchStatus = "LAUNCH REQUEST SENT: $gamePackage" }
-                                .onFailure { gameLaunchStatus = "LAUNCH FAILED: ${it.javaClass.simpleName}" }
-                        }
-                    },
-                    enabled = gamePackage.isNotBlank() && installedGames.any { it.packageName == gamePackage },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
-                ) { Text("LAUNCH SELECTED GAME", fontSize = 10.sp, letterSpacing = .5.sp) }
-                if (gameLaunchStatus.isNotBlank()) {
-                    Text(gameLaunchStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                }
+                if (gamesLoading) Text("SCANNING INSTALLED GAMES...", color = Muted, fontSize = 9.sp) else Text("${installedGames.size} LAUNCHABLE APPS FOUND", color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                Button(onClick = {
+                    val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(gamePackage) }.getOrNull()
+                    if (launchIntent == null) gameLaunchStatus = "NO LAUNCHER ACTIVITY FOR THIS PACKAGE" else runCatching { context.startActivity(launchIntent) }.onSuccess { gameLaunchStatus = "LAUNCH REQUEST SENT: $gamePackage" }.onFailure { gameLaunchStatus = "LAUNCH FAILED: ${it.javaClass.simpleName}" }
+                }, enabled = gamePackage.isNotBlank() && installedGames.any { it.packageName == gamePackage }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)) { Text("LAUNCH SELECTED GAME", fontSize = 10.sp, letterSpacing = .5.sp) }
+                if (gameLaunchStatus.isNotBlank()) Text(gameLaunchStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(gamePackage.ifBlank { "PACKAGE NOT SELECTED" }, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        gameModeScope.launch {
-                            gamesLoading = true
-                            installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }
-                            gamesLoading = false
-                        }
-                    }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
+                    TextButton(onClick = { gameModeScope.launch { gamesLoading = true; installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }; gamesLoading = false } }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
                 }
-                Button(
-                    onClick = {
-                        gameModeScope.launch {
-                            gameModeBusy = true
-                            gameModeReport = null
-                            originalGameMode = null
-                            availableGameModes = emptySet()
-                            val result = onInspectGameModes(gamePackage)
-                            val parsed = result?.let(::parseGameModeReport)
-                            if (parsed == null) {
-                                gameModeStatus = result ?: "SHIZUKU SERVICE NOT CONNECTED"
-                            } else {
-                                gameModeReport = result
-                                originalGameMode = parsed.first
-                                availableGameModes = parsed.second
-                                gameModeStatus = "BASELINE CAPTURED: ${gameModeName(parsed.first)}"
-                                DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_MODE", "Inspected Android Game Mode for selected package")
-                            }
-                            gameModeBusy = false
-                        }
-                    },
-                    enabled = !gameModeBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
-                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
-                ) { Text(if (gameModeBusy) "CHECKING..." else "INSPECT SUPPORTED MODES", fontSize = 9.sp) }
-                gameModeReport?.let { Text(it, color = Muted, fontSize = 9.sp, lineHeight = 14.sp) }
-                Text(gameModeStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
-                        onClick = { pendingGameMode = 2 },
-                        enabled = !gameModeBusy && 2 in availableGameModes && originalGameMode != null,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
-                    ) { Text("PERFORMANCE", fontSize = 8.sp) }
-                    Button(
-                        onClick = { pendingGameMode = 3 },
-                        enabled = !gameModeBusy && 3 in availableGameModes && originalGameMode != null,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
-                    ) { Text("BATTERY", fontSize = 8.sp) }
-                }
-                Button(
-                    onClick = { originalGameMode?.let { pendingGameMode = it } },
-                    enabled = !gameModeBusy && originalGameMode != null && originalGameMode in setOf(1, 2, 3) &&
-                        originalGameMode != parseCurrentGameMode(gameModeReport),
-                    colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
-                ) { Text("RESTORE CAPTURED MODE", fontSize = 9.sp) }
-                Text(
-                    "Changes only the selected game's Android Game Mode when the OS reports that mode as supported. Original mode is captured before changes; each operation requires confirmation and read-back verification. This does not change CPU/GPU clocks.",
-                    color = Muted, fontSize = 9.sp, lineHeight = 14.sp
-                )
-            }
-            if (pendingGameMode != null) {
-                val target = pendingGameMode!!
-                AlertDialog(
-                    onDismissRequest = { pendingGameMode = null },
-                    title = { Text("CONFIRM GAME MODE CHANGE") },
-                    text = {
-                        Text(
-                            "Package: $gamePackage\nCurrent mode: ${originalGameMode?.let(::gameModeName) ?: "unknown"}\nRequested mode: ${gameModeName(target)}\n\nGRIMENGINE will apply this mode and read it back. If verification fails, the captured original mode will be restored.",
-                            color = Primary
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            pendingGameMode = null
-                            gameModeScope.launch {
-                                gameModeBusy = true
-                                val applied = onSetGameMode(gamePackage, target)
-                                val verified = onInspectGameModes(gamePackage)?.let(::parseGameModeReport)
-                                val verifiedMode = verified?.first
-                                if (applied?.startsWith("0|") == true && verifiedMode == target) {
-                                    gameModeReport = onInspectGameModes(gamePackage)
-                                    gameModeStatus = "VERIFIED: ${gameModeName(target)}"
-                                    DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_MODE", "Android Game Mode applied and verified")
-                                } else {
-                                    val rollback = originalGameMode?.takeIf { it in setOf(1, 2, 3) }
-                                    val rollbackResult = rollback?.let { onSetGameMode(gamePackage, it) }
-                                    val afterRollback = onInspectGameModes(gamePackage)?.let(::parseGameModeReport)
-                                    gameModeReport = onInspectGameModes(gamePackage)
-                                    gameModeStatus = if (rollback != null && rollbackResult?.startsWith("0|") == true &&
-                                        afterRollback?.first == rollback) {
-                                        "APPLY FAILED — ORIGINAL MODE RESTORED"
-                                    } else {
-                                        "APPLY/VERIFY FAILED — CHECK DEVICE GAME MODE SUPPORT"
-                                    }
-                                    DiagnosticsLogger.log(DiagnosticLevel.ERROR, "GAME_MODE", gameModeStatus)
-                                }
-                                gameModeBusy = false
-                            }
-                        }) { Text("APPLY") }
-                    },
-                    dismissButton = { TextButton(onClick = { pendingGameMode = null }) { Text("CANCEL") } }
-                )
             }
 
-            Section("07", "ANGLE GRAPHICS DRIVER")
+            Section("07", "ANGLE GRAPHICS DRIVER")            Section("07", "ANGLE GRAPHICS DRIVER")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -691,7 +454,7 @@ private fun Dashboard(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Text(
-                    "Скопируй полный отчёт и отправь его сюда. Внутри — данные устройства, состояния датчиков, Shizuku, возможности адаптеров, решение Stellar и журнал последних событий.",
+                    "Скопируй полный отчёт и отправь его сюда. Внутри — данные устройства, состояния датчиков, Shizuku, возможности адаптеров, адаптивное решение и журнал последних событий.",
                     color = Muted, fontSize = 10.sp, lineHeight = 15.sp
                 )
                 Button(
@@ -727,12 +490,12 @@ private fun Dashboard(
                                 "${it.operation}: access=${it.access}, status=${it.status}, source=${it.source}, readOnly=${it.readOnly}"
                             },
                             policy = linkedMapOf(
-                                "native_available" to RustPolicyBridge.nativeAvailable.toString(),
-                                "requested_profile" to requestedProfile.name,
-                                "access_mode" to accessMode.name,
+                                "adaptive_enabled" to adaptiveEnabled.toString(),
+                                "adaptive_decision" to adaptiveDecision.first,
+                                "adaptive_detail" to adaptiveDecision.second,
+                                "access_mode" to accessModeLabel,
                                 "backend_authorized" to (shizuku.permissionGranted && shizuku.binderConnected).toString(),
-                                "thermal_level" to thermalLevel.name,
-                                "decision" to (policyDecision?.toString() ?: "unavailable")
+                                "thermal_status" to thermalStatus
                             )
                         )
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -761,60 +524,16 @@ private fun Dashboard(
     }
 }
 
-private fun parseGameModeReport(report: String): Pair<Int, Set<Int>>? {
-    if (!report.startsWith("0|")) return null
-    val current = Regex("current mode: ([a-zA-Z]+)").find(report)?.groupValues?.getOrNull(1)
-        ?.let(::gameModeCode) ?: return null
-    val availableText = Regex("available game modes: \\[([^]]*)]").find(report)
-        ?.groupValues?.getOrNull(1) ?: return null
-    val available = availableText.split(',').mapNotNull { gameModeCode(it.trim()) }.toSet()
-    return current to available
-}
-
-private fun parseCurrentGameMode(report: String?): Int? = report?.let(::parseGameModeReport)?.first
-
-private fun gameModeCode(name: String): Int? = when (name.lowercase()) {
-    "standard" -> 1
-    "performance" -> 2
-    "battery" -> 3
-    else -> null
-}
-
-private fun gameModeName(mode: Int): String = when (mode) {
-    1 -> "STANDARD"
-    2 -> "PERFORMANCE"
-    3 -> "BATTERY"
-    else -> "UNKNOWN"
-}
-
-private fun policyReason(code: Int): String = when (code) {
-    0 -> "USER SELECTION ACCEPTED"
-    1 -> "BATTERY SAVER ACTIVE"
-    2 -> "BATTERY LOW"
-    3 -> "THERMAL PRESSURE"
-    4 -> "CRITICAL THERMAL PRESSURE"
-    5 -> "PRIVILEGED BACKEND UNAVAILABLE"
-    else -> "UNKNOWN"
-}
-
-@Composable
-private fun ProfileButton(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) Red else Panel,
-            contentColor = Primary
-        )
-    ) {
-        Text(label, fontSize = 8.sp, maxLines = 1)
-    }
+private fun adaptiveDecision(data: DeviceSnapshot, batterySaver: Boolean, enabled: Boolean): Pair<String, String> {
+    if (!enabled) return "ADAPTIVE CONTROL OFF" to "Telemetry continues to be collected; adaptive safety evaluation is paused."
+    val thermal = data.thermalStatus.value?.uppercase()
+    val battery = data.batteryLevel.value
+    val cpu = data.cpu.value
+    if (thermal in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) return "THERMAL SAFETY GUARD" to "Thermal status is $thermal. Avoid additional workload; automatic clock or governor changes are not available."
+    if (batterySaver || (battery != null && battery <= 15)) return "POWER CONSERVATION GUARD" to if (batterySaver) "Android battery saver is active." else "Battery is at or below 15%."
+    if (thermal == null || data.thermalStatus.state.name != "OBSERVED" || battery == null || data.batteryLevel.state.name != "OBSERVED") return "LIMITED — TELEMETRY INCOMPLETE" to "Thermal status or battery level is not verified. The controller will not infer a safe performance state."
+    if (cpu != null && data.cpu.state.name == "OBSERVED" && cpu >= 85f) return "HIGH CPU LOAD" to "Observed CPU load is ${cpu.toInt()}%. Continue monitoring; no unsupported system tuning is attempted."
+    return "NORMAL ADAPTIVE SUPERVISION" to "Thermal and battery readings are within the conservative operating range. No intervention is currently required."
 }
 
 @Composable private fun Section(n: String, title: String) {
