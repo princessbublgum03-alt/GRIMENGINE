@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.PowerManager
@@ -52,7 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-private data class InstalledGame(val label: String, val packageName: String, val icon: Bitmap, val isGame: Boolean)
+private data class InstalledGame(val label: String, val packageName: String, val icon: Bitmap, val isGame: Boolean, val isSystem: Boolean)
 
 private fun loadInstalledGames(context: Context): List<InstalledGame> {
     val pm = context.packageManager
@@ -68,6 +69,7 @@ private fun loadInstalledGames(context: Context): List<InstalledGame> {
                     label = resolve.loadLabel(pm).toString().ifBlank { app.packageName },
                     packageName = app.packageName,
                     isGame = isGame,
+                    isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                     icon = resolve.loadIcon(pm).let { drawable ->
                         val size = 96
                         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -112,6 +114,7 @@ class MainActivity : ComponentActivity() {
             var adaptiveEnabled by remember { mutableStateOf(true) }
             val coroutineScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
+            var memorySummary by remember { mutableStateOf(readMemorySummary(applicationContext)) }
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(5_000)
@@ -124,6 +127,7 @@ class MainActivity : ComponentActivity() {
                     }
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                    memorySummary = readMemorySummary(applicationContext)
                 }
             }
             MaterialTheme(colorScheme = darkColorScheme(
@@ -137,6 +141,12 @@ class MainActivity : ComponentActivity() {
                     onAdaptiveToggle = { adaptiveEnabled = !adaptiveEnabled },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
+                    memorySummary = memorySummary,
+                    onStopBackgroundApp = { packageName ->
+                        runCatching { getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName) }
+                            .onSuccess { DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_SESSION", "Requested background-process stop for $packageName") }
+                            .onFailure { DiagnosticsLogger.log(DiagnosticLevel.WARN, "GAME_SESSION", "Background-process stop failed for $packageName: ${it.javaClass.simpleName}") }
+                    },
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
                     onInspectAngle = { packageName -> shizukuCpuStatsClient.inspectAngle(packageName) },
                     onSetAngleDriver = { packageName, driver -> shizukuCpuStatsClient.setAngleDriver(packageName, driver) }
@@ -165,6 +175,8 @@ private fun Dashboard(
     adaptiveEnabled: Boolean,
     onAdaptiveToggle: () -> Unit,
     batterySaverEnabled: Boolean,
+    memorySummary: String,
+    onStopBackgroundApp: (String) -> Unit,
     onRequestShizukuAccess: () -> Unit,
     onInspectAngle: suspend (String) -> String?,
     onSetAngleDriver: suspend (String, String) -> String?
@@ -358,7 +370,25 @@ private fun Dashboard(
                 }
             }
 
-            Section("07", "ANGLE GRAPHICS DRIVER")
+            Section("07", "GAME SESSION / MEMORY")
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("MEMORY STATUS", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(memorySummary, color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("BACKGROUND APP CONTROL", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("Choose a non-system app below to request Android to kill its background process. This is not force-stop; foreground apps, system apps and the selected game are excluded. Android may restart background apps.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                installedGames.filter { !it.isSystem && it.packageName != gamePackage }.take(8).forEach { app ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(app.label, color = Primary, fontSize = 10.sp)
+                            Text(app.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        TextButton(onClick = { onStopBackgroundApp(app.packageName) }) { Text("STOP BACKGROUND", color = Brass, fontSize = 8.sp) }
+                    }
+                }
+                Text("RAM is reported, not artificially cleared. Android reclaims cached memory automatically; repeated killing can increase battery use and reload times.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+            }
+
+            Section("08", "ANGLE GRAPHICS DRIVER")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -441,13 +471,13 @@ private fun Dashboard(
                 )
             }
 
-            Section("08", "CONTROL MODULES")
+            Section("09", "CONTROL MODULES")
             Module("Adaptive session rules", "Telemetry-driven safety decisions", "IN PROGRESS")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("09", "DIAGNOSTICS")
+            Section("10", "DIAGNOSTICS")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -513,7 +543,7 @@ private fun Dashboard(
                 )
             }
 
-            Section("10", "EXECUTION POLICY")
+            Section("11", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -522,6 +552,16 @@ private fun Dashboard(
             }
         }
     }
+}
+
+private fun readMemorySummary(context: Context): String {
+    val manager = context.getSystemService(ActivityManager::class.java) ?: return "MEMORY API UNAVAILABLE"
+    val info = ActivityManager.MemoryInfo()
+    manager.getMemoryInfo(info)
+    val availableMb = info.availMem / (1024 * 1024)
+    val totalMb = info.totalMem / (1024 * 1024)
+    val usedMb = (info.totalMem - info.availMem).coerceAtLeast(0) / (1024 * 1024)
+    return "AVAILABLE ${availableMb} MB · USED ${usedMb} MB · TOTAL ${totalMb} MB · LOW=${info.lowMemory}"
 }
 
 private fun adaptiveDecision(data: DeviceSnapshot, batterySaver: Boolean, enabled: Boolean): Pair<String, String> {
