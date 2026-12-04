@@ -1,156 +1,131 @@
 package com.grimengine.app.access
 
 import android.os.Process
-import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * Shizuku UserService with fixed telemetry, bounded Game Mode commands,
- * and package-scoped CPU affinity. No arbitrary command, PID, path or mask
- * is accepted from the application process.
- */
+/** Fixed-path Shizuku service: read-only CPU telemetry, bounded Game Mode,
+ * and per-package ANGLE selection. No arbitrary commands are accepted. */
 class GrimCpuUserService : IGrimCpuService.Stub() {
-    private val affinityBaselines = mutableMapOf<String, MutableMap<Int, String>>()
-
     override fun readProcStat(): String {
-        val file = File("/proc/stat")
+        val file = java.io.File("/proc/stat")
         require(file.isFile && file.canRead()) { "PROC_STAT_NOT_READABLE" }
         return file.bufferedReader().use { reader ->
-            val firstLine = reader.readLine() ?: throw IllegalStateException("PROC_STAT_EMPTY")
-            require(firstLine.startsWith("cpu ")) { "PROC_STAT_FORMAT_INVALID" }
-            firstLine.take(512)
+            val line = reader.readLine() ?: throw IllegalStateException("PROC_STAT_EMPTY")
+            require(line.startsWith("cpu ")) { "PROC_STAT_FORMAT_INVALID" }
+            line.take(512)
         }
     }
 
     override fun getProcessUid(): Int = Process.myUid()
+
     override fun listGameModes(packageName: String): String {
         validatePackageName(packageName)
-        return runGameCommand(listOf("list-modes", packageName))
+        return runCommand(listOf("/system/bin/cmd", "game", "list-modes", packageName))
     }
+
     override fun setGameMode(packageName: String, mode: Int): String {
         validatePackageName(packageName)
         require(mode in setOf(1, 2, 3)) { "GAME_MODE_NOT_ALLOWED" }
-        return runGameCommand(listOf("mode", mode.toString(), packageName))
+        return runCommand(listOf("/system/bin/cmd", "game", "mode", mode.toString(), packageName))
     }
 
     @Synchronized
-    override fun applyAllCoreAffinity(packageName: String): String {
+    override fun inspectAngle(packageName: String): String {
         validatePackageName(packageName)
-        val taskset = File("/system/bin/taskset")
-        if (!taskset.canExecute()) return "ERROR|TASKSET_UNAVAILABLE"
-        val mask = readOnlineCpuMask() ?: return "ERROR|CPU_TOPOLOGY_UNAVAILABLE"
-        val tids = findPackageThreads(packageName)
-        if (tids.isEmpty()) return "ERROR|GAME_PROCESS_NOT_VISIBLE_OR_NOT_RUNNING"
-
-        val baseline = linkedMapOf<Int, String>()
-        for (tid in tids) {
-            val result = runTaskset(taskset, listOf("-p", tid.toString()))
-            val original = parseAffinityMask(result)
-                ?: return "ERROR|CANNOT_READ_BASELINE|tid=" + tid + "|" + result.take(160)
-            baseline[tid] = original
-        }
-
-        val changed = mutableListOf<Int>()
-        for (tid in tids) {
-            val result = runTaskset(taskset, listOf("-p", mask, tid.toString()))
-            if (!result.startsWith("0|") || parseAffinityMask(result) != mask) {
-                for (done in changed.asReversed()) {
-                    runTaskset(taskset, listOf("-p", baseline.getValue(done), done.toString()))
-                }
-                return "ERROR|AFFINITY_DENIED_OR_VERIFY_FAILED|tid=" + tid + "|" + result.take(160)
-            }
-            changed += tid
-        }
-        affinityBaselines[packageName] = baseline
-        return "OK|package=" + packageName + "|threads=" + changed.size + "|online_mask=" + mask + "|verified=true"
+        val packages = csv(readSetting("angle_gl_driver_selection_pkgs"))
+        val values = csv(readSetting("angle_gl_driver_selection_values"))
+        if (packages.size != values.size) return "ERROR|ANGLE_SETTINGS_MISMATCH"
+        val index = packages.indexOf(packageName)
+        val driver = if (index >= 0) values[index] else "default"
+        val anglePackage = listOf("org.chromium.angle", "com.android.angle").firstOrNull {
+            runCommand(listOf("/system/bin/pm", "path", it)).startsWith("0|package:")
+        } ?: "NOT_FOUND"
+        return "OK|package=" + packageName + "|driver=" + driver +
+            "|angle_package=" + anglePackage +
+            "|global_all_angle=" + readSetting("angle_gl_driver_all_angle")
     }
 
     @Synchronized
-    override fun restoreCpuAffinity(packageName: String): String {
+    override fun setAngleDriver(packageName: String, driver: String): String {
         validatePackageName(packageName)
-        val taskset = File("/system/bin/taskset")
-        if (!taskset.canExecute()) return "ERROR|TASKSET_UNAVAILABLE"
-        val baseline = affinityBaselines[packageName] ?: return "ERROR|NO_CAPTURED_BASELINE"
-        var restored = 0
-        val failures = mutableListOf<Int>()
-        for ((tid, mask) in baseline) {
-            if (!File("/proc/" + tid).exists()) continue
-            val result = runTaskset(taskset, listOf("-p", mask, tid.toString()))
-            if (result.startsWith("0|") && parseAffinityMask(result) == mask) restored++ else failures += tid
-        }
-        if (failures.isEmpty()) {
-            affinityBaselines.remove(packageName)
-            return "OK|restored=" + restored + "|verified=true"
-        }
-        return "ERROR|RESTORE_INCOMPLETE|restored=" + restored + "|failed_tids=" + failures.take(12).joinToString(",")
-    }
-
-    private fun findPackageThreads(packageName: String): List<Int> =
-        File("/proc").listFiles()?.asSequence()
-            ?.filter { it.isDirectory && it.name.all { ch -> ch.isDigit() } }
-            ?.filter { process ->
-                val cmdline = runCatching {
-                    File(process, "cmdline").inputStream().use { input ->
-                        val bytes = ByteArray(512)
-                        val count = input.read(bytes)
-                        if (count <= 0) "" else String(bytes, 0, count, Charsets.UTF_8).substringBefore('\u0000')
-                    }
-                }.getOrDefault("")
-                cmdline == packageName || cmdline.startsWith(packageName + ":")
+        require(driver == "angle" || driver == "default") { "ANGLE_DRIVER_NOT_ALLOWED" }
+        if (driver == "angle") {
+            val installed = listOf("org.chromium.angle", "com.android.angle").any {
+                runCommand(listOf("/system/bin/pm", "path", it)).startsWith("0|package:")
             }
-            ?.flatMap { process ->
-                File(process, "task").listFiles()?.asSequence()?.mapNotNull { it.name.toIntOrNull() }
-                    ?: emptySequence()
-            }
-            ?.distinct()?.take(512)?.toList().orEmpty()
-
-    private fun readOnlineCpuMask(): String? {
-        val text = runCatching { File("/sys/devices/system/cpu/online").readText().trim() }.getOrNull() ?: return null
-        val cpus = mutableSetOf<Int>()
-        for (part in text.split(',')) {
-            val bounds = part.split('-')
-            val first = bounds.firstOrNull()?.toIntOrNull() ?: return null
-            val last = bounds.getOrNull(1)?.toIntOrNull() ?: first
-            if (last < first || last >= 64) return null
-            for (cpu in first..last) cpus += cpu
+            if (!installed) return "ERROR|ANGLE_PACKAGE_NOT_FOUND"
         }
-        if (cpus.isEmpty()) return null
-        var mask = 0L
-        cpus.forEach { mask = mask or (1L shl it) }
-        return java.lang.Long.toHexString(mask)
+
+        val oldPackages = readSetting("angle_gl_driver_selection_pkgs")
+        val oldValues = readSetting("angle_gl_driver_selection_values")
+        val packages = csv(oldPackages)
+        val values = csv(oldValues)
+        if (packages.size != values.size) return "ERROR|ANGLE_SETTINGS_MISMATCH"
+
+        val newPackages = packages.toMutableList()
+        val newValues = values.toMutableList()
+        val index = newPackages.indexOf(packageName)
+        if (index >= 0) {
+            if (driver == "default") {
+                newPackages.removeAt(index)
+                newValues.removeAt(index)
+            } else newValues[index] = driver
+        } else if (driver == "angle") {
+            newPackages.add(packageName)
+            newValues.add(driver)
+        }
+
+        if (!writeSetting("angle_gl_driver_selection_pkgs", newPackages.joinToString(","))) {
+            return "ERROR|ANGLE_PACKAGE_LIST_WRITE_DENIED"
+        }
+        if (!writeSetting("angle_gl_driver_selection_values", newValues.joinToString(","))) {
+            writeSetting("angle_gl_driver_selection_pkgs", oldPackages)
+            return "ERROR|ANGLE_DRIVER_LIST_WRITE_DENIED"
+        }
+
+        val checkPackages = csv(readSetting("angle_gl_driver_selection_pkgs"))
+        val checkValues = csv(readSetting("angle_gl_driver_selection_values"))
+        if (checkPackages.size != checkValues.size) {
+            writeSetting("angle_gl_driver_selection_pkgs", oldPackages)
+            writeSetting("angle_gl_driver_selection_values", oldValues)
+            return "ERROR|ANGLE_VERIFY_MISMATCH"
+        }
+        val checkIndex = checkPackages.indexOf(packageName)
+        val actual = if (checkIndex >= 0) checkValues[checkIndex] else "default"
+        if (actual != driver) {
+            writeSetting("angle_gl_driver_selection_pkgs", oldPackages)
+            writeSetting("angle_gl_driver_selection_values", oldValues)
+            return "ERROR|ANGLE_VERIFY_FAILED|actual=" + actual
+        }
+        return "OK|package=" + packageName + "|driver=" + actual +
+            "|verified=true|restart_game_required=true"
     }
 
-    private fun runTaskset(taskset: File, arguments: List<String>): String {
-        val process = try {
-            ProcessBuilder(listOf(taskset.absolutePath) + arguments).redirectErrorStream(true).start()
-        } catch (error: Exception) {
-            return "ERROR|TASKSET_START|" + error.javaClass.simpleName
-        }
-        if (!process.waitFor(3, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            return "ERROR|TASKSET_TIMEOUT"
-        }
-        val output = runCatching {
-            process.inputStream.bufferedReader().use { it.readText().take(1024) }
-        }.getOrDefault("OUTPUT_READ_FAILED").replace('\n', ' ').replace('\r', ' ')
-        return process.exitValue().toString() + "|" + output
+    private fun readSetting(key: String): String {
+        val result = runCommand(listOf("/system/bin/settings", "get", "global", key))
+        if (!result.startsWith("0|")) return ""
+        val value = result.substringAfter('|').trim()
+        return if (value == "null") "" else value
     }
 
-    private fun parseAffinityMask(result: String): String? {
-        if (!result.startsWith("0|")) return null
-        val match = Regex("affinity mask:\\s*([0-9a-fA-F]+)").find(result) ?: return null
-        return match.groupValues[1].lowercase().trimStart('0').ifEmpty { "0" }
+    private fun writeSetting(key: String, value: String): Boolean {
+        val args = if (value.isBlank()) listOf("/system/bin/settings", "delete", "global", key)
+            else listOf("/system/bin/settings", "put", "global", key, value)
+        return runCommand(args).startsWith("0|")
     }
+
+    private fun csv(value: String): List<String> =
+        value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
     private fun validatePackageName(packageName: String) {
         require(packageName.length in 3..255 && PACKAGE_NAME.matches(packageName)) { "INVALID_PACKAGE_NAME" }
     }
 
-    private fun runGameCommand(arguments: List<String>): String {
+    private fun runCommand(arguments: List<String>): String {
         val process = try {
-            ProcessBuilder(listOf("/system/bin/cmd", "game") + arguments).redirectErrorStream(true).start()
-        } catch (error: Exception) {
-            return "ERROR|CMD_GAME_UNAVAILABLE|" + error.javaClass.simpleName
+            ProcessBuilder(arguments).redirectErrorStream(true).start()
+        } catch (failure: Exception) {
+            return "ERROR|COMMAND_START|" + failure.javaClass.simpleName
         }
         if (!process.waitFor(4, TimeUnit.SECONDS)) {
             process.destroyForcibly()
@@ -160,7 +135,8 @@ class GrimCpuUserService : IGrimCpuService.Stub() {
             process.inputStream.use { stream ->
                 val bytes = ByteArray(4097)
                 val count = stream.read(bytes, 0, bytes.size)
-                if (count > 4096) "OUTPUT_LIMIT" else String(bytes, 0, count.coerceAtLeast(0), Charsets.UTF_8)
+                if (count > 4096) "OUTPUT_LIMIT"
+                else String(bytes, 0, count.coerceAtLeast(0), Charsets.UTF_8)
             }
         }.getOrDefault("OUTPUT_READ_FAILED").replace('\n', ' ').replace('\r', ' ').take(4096)
         return process.exitValue().toString() + "|" + output
