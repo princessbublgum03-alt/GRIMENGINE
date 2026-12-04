@@ -25,7 +25,6 @@ class CpuClusterMonitor {
             if (parts.size != 3) return@forEach
             val id = parts[0].removePrefix("cpu").toIntOrNull() ?: return@forEach
             val values = parts[1].split(',').mapNotNull { it.toLongOrNull() }.take(8)
-            if (values.size < 4) return@forEach
             if (values.size < 4 || values.any { it < 0L }) return@forEach
             val total = values.sum()
             val idle = values[3] + (values.getOrNull(4) ?: 0L)
