@@ -83,6 +83,7 @@ class DeviceCapabilityRegistry(
         val cpuFreqReadable = findReadableCpuFreq()
         val thermalSensorsReadable = findReadableThermalSensor()
         val gpuObserved = telemetry.gpuFrequency.state == ReadingState.OBSERVED
+        val gpuDevfreqCandidate = findGpuDevfreqCandidate()
 
         val rootStatus = when (root.status) {
             RootAccessStatus.AVAILABLE -> CapabilityStatus.AVAILABLE
@@ -147,9 +148,9 @@ class DeviceCapabilityRegistry(
             CapabilityEntry(
                 "gpu", "GPU clock telemetry",
                 if (gpuObserved) CapabilityStatus.AVAILABLE
-                else if (gpuDevfreqRoot.isDirectory) CapabilityStatus.NOT_SUPPORTED else CapabilityStatus.NOT_SUPPORTED,
+                else if (gpuDevfreqCandidate) CapabilityStatus.REQUIRES_PRIVILEGE else CapabilityStatus.NOT_SUPPORTED,
                 "Linux /sys/class/devfreq/*/{name,cur_freq}",
-                telemetry.gpuFrequency.source ?: telemetry.gpuFrequency.reason.orEmpty()
+                telemetry.gpuFrequency.source ?: if (gpuDevfreqCandidate) "GPU devfreq node identified but current frequency is unreadable to app UID" else "No GPU/Mali-named devfreq node exposed; vendor paths are not guessed"
             ),
             CapabilityEntry(
                 "fps", "Compositor FPS telemetry",
@@ -201,6 +202,15 @@ class DeviceCapabilityRegistry(
             adapters = adapters
         )
     }
+
+    private fun findGpuDevfreqCandidate(): Boolean = runCatching {
+        gpuDevfreqRoot.listFiles()?.any { directory ->
+            val name = runCatching { File(directory, "name").readText().trim() }.getOrNull()
+                ?: directory.name
+            val normalized = name.lowercase()
+            listOf("gpu", "mali", "3d").any { normalized.contains(it) }
+        } == true
+    }.getOrDefault(false)
 
     private fun hasCpuFreqPolicies(): Boolean = runCatching {
         cpuFreqRoot.listFiles { file -> file.isDirectory && file.name.startsWith("policy") }
