@@ -27,6 +27,7 @@ class FrameCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var frameCount = 0L
+    private var stopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -94,15 +95,23 @@ class FrameCaptureService : Service() {
     }
 
     private fun stopCapture() {
+        if (stopping) return
+        stopping = true
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
         runCatching { imageReader?.setOnImageAvailableListener(null, null); imageReader?.close() }
         imageReader = null
-        runCatching { projection?.stop() }
+        val activeProjection = projection
         projection = null
+        runCatching { activeProjection?.stop() }
         DiagnosticsLogger.log(DiagnosticLevel.INFO, "FRAME_CAPTURE", "Capture stopped; frames acquired=$frameCount")
         frameCount = 0L
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    override fun onDestroy() {
+        stopCapture()
+        super.onDestroy()
     }
 
     private fun notification(text: String): Notification {
