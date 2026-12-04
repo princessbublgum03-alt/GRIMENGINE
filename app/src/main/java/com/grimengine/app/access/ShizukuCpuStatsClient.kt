@@ -78,5 +78,34 @@ class ShizukuCpuStatsClient(context: Context) {
         }
     }
 
+    suspend fun listGameModes(packageName: String): String? = withContext(Dispatchers.IO) {
+        val service = remote ?: return@withContext null
+        try {
+            val uid = service.getProcessUid()
+            if (uid != 2000 && uid != 0) return@withContext "ERROR|UNTRUSTED_SERVICE_UID"
+            service.listGameModes(packageName).take(4096)
+        } catch (_: RemoteException) {
+            remote = null
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    suspend fun setGameMode(packageName: String, mode: Int): String? = withContext(Dispatchers.IO) {
+        if (mode !in setOf(1, 2, 3)) return@withContext "ERROR|MODE_NOT_ALLOWED"
+        val service = remote ?: return@withContext null
+        try {
+            val uid = service.getProcessUid()
+            if (uid != 2000 && uid != 0) return@withContext "ERROR|UNTRUSTED_SERVICE_UID"
+            service.setGameMode(packageName, mode).take(4096)
+        } catch (_: RemoteException) {
+            remote = null
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
     fun isConnected(): Boolean = remote?.asBinder()?.pingBinder() == true
 }
