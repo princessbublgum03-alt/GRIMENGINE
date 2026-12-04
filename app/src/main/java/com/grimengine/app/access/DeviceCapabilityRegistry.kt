@@ -70,10 +70,7 @@ class DeviceCapabilityRegistry(
     private val cpuFreqRoot: File = File("/sys/devices/system/cpu/cpufreq"),
     private val procStat: File = File("/proc/stat"),
     private val thermalRoot: File = File("/sys/class/thermal"),
-    private val gpuCandidates: List<File> = listOf(
-        File("/sys/class/kgsl/kgsl-3d0/gpuclk"),
-        File("/sys/devices/platform/gpu/devfreq/gpu/cur_freq")
-    )
+    private val gpuDevfreqRoot: File = File("/sys/class/devfreq")
 ) {
     fun discover(
         telemetry: DeviceSnapshot,
@@ -85,7 +82,7 @@ class DeviceCapabilityRegistry(
             telemetry.cpu.source?.contains("Shizuku UserService") == true
         val cpuFreqReadable = findReadableCpuFreq()
         val thermalSensorsReadable = findReadableThermalSensor()
-        val gpuReadable = gpuCandidates.any { it.isFile && it.canRead() }
+        val gpuObserved = telemetry.gpuFrequency.state == ReadingState.OBSERVED
 
         val rootStatus = when (root.status) {
             RootAccessStatus.AVAILABLE -> CapabilityStatus.AVAILABLE
@@ -149,10 +146,10 @@ class DeviceCapabilityRegistry(
             ),
             CapabilityEntry(
                 "gpu", "GPU clock telemetry",
-                if (gpuReadable) CapabilityStatus.AVAILABLE else CapabilityStatus.NOT_SUPPORTED,
-                "Known vendor GPU sysfs candidates",
-                if (gpuReadable) "A known GPU clock node is readable; vendor mapping is not yet validated"
-                else "Known GPU clock candidates are absent or unreadable; no vendor-specific path is assumed"
+                if (gpuObserved) CapabilityStatus.AVAILABLE
+                else if (gpuDevfreqRoot.isDirectory) CapabilityStatus.NOT_SUPPORTED else CapabilityStatus.NOT_SUPPORTED,
+                "Linux /sys/class/devfreq/*/{name,cur_freq}",
+                telemetry.gpuFrequency.source ?: telemetry.gpuFrequency.reason.orEmpty()
             ),
             CapabilityEntry(
                 "fps", "Compositor FPS telemetry",
@@ -190,7 +187,7 @@ class DeviceCapabilityRegistry(
             AdapterDescriptor(AdapterOperation.CPU_FREQUENCY, AdapterAccess.APP_UID_READ_ONLY,
                 entries.first { it.id == "cpu-frequency" }.status, "CPUFreq read-only nodes"),
             AdapterDescriptor(AdapterOperation.GPU_TELEMETRY, AdapterAccess.APP_UID_READ_ONLY,
-                entries.first { it.id == "gpu" }.status, "Vendor GPU clock read-only candidates"),
+                entries.first { it.id == "gpu" }.status, "Linux devfreq GPU cur_freq (read-only)"),
             AdapterDescriptor(AdapterOperation.FPS_TELEMETRY, AdapterAccess.SHIZUKU_READ_ONLY,
                 CapabilityStatus.NOT_CHECKED, "SurfaceFlinger UserService adapter not implemented")
         )
