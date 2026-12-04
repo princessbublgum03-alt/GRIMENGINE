@@ -288,7 +288,7 @@ private fun Dashboard(
                 Text("Supervision and safety decisions only. No CPU/GPU clocks, governors, affinity or Android Game Mode are changed.", color = Brass, fontSize = 9.sp, lineHeight = 14.sp)
             }
 
-            Section("05", "STELLAR DEVICE CAPABILITIES")            Section("05", "STELLAR DEVICE CAPABILITIES")
+            Section("05", "STELLAR DEVICE CAPABILITIES")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -358,7 +358,7 @@ private fun Dashboard(
                 }
             }
 
-            Section("07", "ANGLE GRAPHICS DRIVER")            Section("07", "ANGLE GRAPHICS DRIVER")
+            Section("07", "ANGLE GRAPHICS DRIVER")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -415,7 +415,7 @@ private fun Dashboard(
                     confirmButton = {
                         TextButton(onClick = {
                             pendingAngleDriver = null
-                            gameModeScope.launch {
+                            angleScope.launch {
                                 angleBusy = true
                                 val result = onSetAngleDriver(gamePackage, targetDriver)
                                 val verified = onInspectAngle(gamePackage)
@@ -528,7 +528,7 @@ private fun adaptiveDecision(data: DeviceSnapshot, batterySaver: Boolean, enable
     if (!enabled) return "ADAPTIVE CONTROL OFF" to "Telemetry continues to be collected; adaptive safety evaluation is paused."
     val thermal = data.thermalStatus.value?.uppercase()
     val battery = data.batteryLevel.value
-    val cpu = data.cpu.value
+    val cpu = data.cpu.value?.toFloatOrNull()
     if (thermal in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) return "THERMAL SAFETY GUARD" to "Thermal status is $thermal. Avoid additional workload; automatic clock or governor changes are not available."
     if (batterySaver || (battery != null && battery <= 15)) return "POWER CONSERVATION GUARD" to if (batterySaver) "Android battery saver is active." else "Battery is at or below 15%."
     if (thermal == null || data.thermalStatus.state.name != "OBSERVED" || battery == null || data.batteryLevel.state.name != "OBSERVED") return "LIMITED — TELEMETRY INCOMPLETE" to "Thermal status or battery level is not verified. The controller will not infer a safe performance state."
