@@ -5,12 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.app.Activity
 import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.grimengine.app.graphics.FrameCaptureService
 import com.grimengine.app.access.CapabilityStatus
 import com.grimengine.app.access.DeviceCapabilityRegistry
 import com.grimengine.app.access.ShizukuAccessController
@@ -178,6 +182,20 @@ private fun Dashboard(
     onRequestShizukuAccess: () -> Unit,
 ) {
     val context = LocalContext.current
+    var captureStatus by remember { mutableStateOf("IDLE · CONSENT REQUIRED") }
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val serviceIntent = Intent(context, FrameCaptureService::class.java).apply {
+                putExtra(FrameCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(FrameCaptureService.EXTRA_RESULT_DATA, result.data)
+            }
+            runCatching { context.startForegroundService(serviceIntent) }
+                .onSuccess { captureStatus = "SCREEN CAPTURE ACTIVE · FRAMEGEN PENDING" }
+                .onFailure { captureStatus = "CAPTURE START FAILED · ${it.javaClass.simpleName}" }
+        } else {
+            captureStatus = "CAPTURE CANCELLED · NO SCREEN ACCESS"
+        }
+    }
     var diagnosticsCopied by remember { mutableStateOf(false) }
     var gamePackage by remember { mutableStateOf("") }
     var installedGames by remember { mutableStateOf<List<InstalledGame>>(emptyList()) }
@@ -397,13 +415,33 @@ private fun Dashboard(
                 )
             }
 
-            Section("09", "CONTROL MODULES")
+            Section("09", "FRAME GENERATION")
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("LOSSLESS-SCALING-STYLE CAPTURE PIPELINE", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(captureStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Text("Android MediaProjection capture foundation. The user must approve each capture session. Current build acquires and releases frames for pipeline validation; Vulkan interpolation, upscaling and overlay presentation are not implemented yet. No FPS multiplier is advertised.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                Button(onClick = {
+                    val manager = context.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+                    if (manager != null) projectionLauncher.launch(manager.createScreenCaptureIntent())
+                    else captureStatus = "MEDIA PROJECTION UNAVAILABLE"
+                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)) {
+                    Text("START SCREEN CAPTURE", fontSize = 10.sp)
+                }
+                Button(onClick = {
+                    context.startService(Intent(context, FrameCaptureService::class.java).setAction(FrameCaptureService.ACTION_STOP))
+                    captureStatus = "STOP REQUESTED"
+                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)) {
+                    Text("STOP CAPTURE", fontSize = 10.sp)
+                }
+            }
+
+            Section("10", "CONTROL MODULES")
             Module("Adaptive session rules", "Telemetry-driven safety decisions", "IN PROGRESS")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("10", "DIAGNOSTICS")
+            Section("11", "DIAGNOSTICS")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -469,7 +507,7 @@ private fun Dashboard(
                 )
             }
 
-            Section("11", "EXECUTION POLICY")
+            Section("12", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
