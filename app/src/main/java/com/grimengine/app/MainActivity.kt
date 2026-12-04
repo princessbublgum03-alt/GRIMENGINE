@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
             var adaptivePolicyTitle by remember { mutableStateOf("ADAPTIVE POLICY · WAITING") }
             var adaptivePolicyDetail by remember { mutableStateOf("Waiting for observed per-core telemetry.") }
             var cpuClusterSummary by remember { mutableStateOf("PER-CORE CPU TELEMETRY · WAITING FOR SHIZUKU") }
-            var cpuCoreSampleCount by remember { mutableIntStateOf(0) }
+            var cpuCoreSampleCount by remember { mutableStateOf(0) }
             var adaptiveInputStatus by remember { mutableStateOf("WAITING_FOR_FIRST_SAMPLE") }
             var adaptiveEnabled by remember { mutableStateOf(true) }
             val gameScope = rememberCoroutineScope()
