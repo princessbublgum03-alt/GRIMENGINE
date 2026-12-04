@@ -74,7 +74,6 @@ class DeviceCapabilityRegistry(
 ) {
     fun discover(
         telemetry: DeviceSnapshot,
-        root: RootAccessState,
         shizuku: ShizukuAccessState
     ): DeviceCapabilitySnapshot {
         val cpuReadable = procStat.isFile && procStat.canRead()
@@ -85,13 +84,7 @@ class DeviceCapabilityRegistry(
         val gpuObserved = telemetry.gpuFrequency.state == ReadingState.OBSERVED
         val gpuDevfreqCandidate = findGpuDevfreqCandidate()
 
-        val rootStatus = when (root.status) {
-            RootAccessStatus.AVAILABLE -> CapabilityStatus.AVAILABLE
-            RootAccessStatus.NOT_CHECKED -> CapabilityStatus.NOT_CHECKED
-            RootAccessStatus.UNAVAILABLE -> CapabilityStatus.UNAVAILABLE
-            RootAccessStatus.DENIED, RootAccessStatus.TIMEOUT, RootAccessStatus.ERROR ->
-                CapabilityStatus.REQUIRES_PRIVILEGE
-        }
+
         val shizukuStatus = when {
             !shizuku.binderConnected -> CapabilityStatus.UNAVAILABLE
             !shizuku.permissionGranted -> CapabilityStatus.REQUIRES_PRIVILEGE
@@ -157,12 +150,6 @@ class DeviceCapabilityRegistry(
                 CapabilityStatus.NOT_CHECKED,
                 "SurfaceFlinger frame statistics",
                 "Adapter is not implemented; no FPS value is inferred"
-            ),
-            CapabilityEntry(
-                "root", "Root backend identity",
-                rootStatus,
-                "Explicit user-triggered su -c id",
-                root.detail
             ),
             CapabilityEntry(
                 "shizuku", "Shizuku backend",
