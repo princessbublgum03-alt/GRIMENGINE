@@ -27,7 +27,7 @@ class ShizukuCpuStatsClient(context: Context) {
         .daemon(false)
         .processNameSuffix("grim-cpu")
         .tag("grimengine-cpu-readonly")
-        .version(6)
+        .version(7)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -124,6 +124,21 @@ class ShizukuCpuStatsClient(context: Context) {
         remote = null
         bindRequested = false
         bind()
+    }
+
+    suspend fun readCpuTopology(): String? = withContext(Dispatchers.IO) {
+        val service = remote ?: return@withContext null
+        try {
+            val uid = service.getProcessUid()
+            if (uid != 2000 && uid != 0) return@withContext null
+            service.readCpuTopology().takeIf { it.length <= 8192 }
+        } catch (_: RemoteException) {
+            reconnect()
+            null
+        } catch (_: RuntimeException) {
+            reconnect()
+            null
+        }
     }
 
     fun isConnected(): Boolean =
