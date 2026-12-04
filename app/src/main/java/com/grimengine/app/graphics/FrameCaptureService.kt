@@ -12,6 +12,10 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.grimengine.app.diagnostics.DiagnosticsLogger
@@ -29,6 +33,27 @@ class FrameCaptureService : Service() {
     private var frameCount = 0L
     private var stopping = false
     private var stopLogged = false
+    private var startedAtMs = 0L
+    private var lastAcceptedFrameMs = 0L
+    private val guardHandler = Handler(Looper.getMainLooper())
+    private val guardRunnable = object : Runnable {
+        override fun run() {
+            if (projection == null || stopping) return
+            val thermal = getSystemService(PowerManager::class.java)?.currentThermalStatus
+                ?: PowerManager.THERMAL_STATUS_CRITICAL
+            val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?.getIntExtra("level", -1) ?: -1
+            val elapsed = SystemClock.elapsedRealtime() - startedAtMs
+            val blocked = thermal >= PowerManager.THERMAL_STATUS_SEVERE || battery in 0..20 || elapsed >= MAX_SESSION_MS
+            if (blocked) {
+                DiagnosticsLogger.log(DiagnosticLevel.WARN, "FRAME_CAPTURE", "Auto-stopping capture; thermal=$thermal battery=$battery elapsedMs=$elapsed")
+                stopCapture()
+                stopSelf()
+                return
+            }
+            guardHandler.postDelayed(this, GUARD_INTERVAL_MS)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,9 +71,19 @@ class FrameCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        val thermal = getSystemService(PowerManager::class.java)?.currentThermalStatus
+            ?: PowerManager.THERMAL_STATUS_CRITICAL
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra("level", -1) ?: -1
+        if (thermal >= PowerManager.THERMAL_STATUS_SEVERE || battery in 0..20) {
+            DiagnosticsLogger.log(DiagnosticLevel.WARN, "FRAME_CAPTURE", "Capture start blocked; thermal=$thermal battery=$battery")
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         stopping = false
         stopLogged = false
         frameCount = 0L
+        startedAtMs = SystemClock.elapsedRealtime()
         startForeground(NOTIFICATION_ID, notification("Waiting for capture permission"))
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
@@ -70,19 +105,24 @@ class FrameCaptureService : Service() {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-            val width = metrics.widthPixels.coerceAtLeast(1)
-            val height = metrics.heightPixels.coerceAtLeast(1)
+            val width = (metrics.widthPixels / 2).coerceAtLeast(1)
+            val height = (metrics.heightPixels / 2).coerceAtLeast(1)
             val density = metrics.densityDpi
-
-            val reader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 3)
+            val reader = ImageReader.newInstance(width, height, android.graphics.PixelFormat.RGBA_8888, 2)
             imageReader = reader
             reader.setOnImageAvailableListener({ source ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastAcceptedFrameMs < FRAME_INTERVAL_MS) {
+                    runCatching { source.acquireLatestImage()?.close() }
+                    return@setOnImageAvailableListener
+                }
                 val image = runCatching { source.acquireLatestImage() }.getOrNull()
                 if (image != null) {
                     try {
+                        lastAcceptedFrameMs = now
                         frameCount++
-                        if (frameCount % 120L == 0L) {
-                            DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "FRAME_CAPTURE", "Captured $frameCount frames at ${image.width}x${image.height}; processing backend not attached")
+                        if (frameCount % 50L == 0L) {
+                            DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "FRAME_CAPTURE", "Sampled $frameCount frames at ${image.width}x${image.height}; interpolation backend not attached")
                         }
                     } finally {
                         image.close()
@@ -113,8 +153,9 @@ class FrameCaptureService : Service() {
                 null
             ) ?: error("VirtualDisplay creation failed")
 
-            DiagnosticsLogger.log(DiagnosticLevel.INFO, "FRAME_CAPTURE", "Capture started at ${width}x${height}; frame interpolation is not active")
-            updateNotification("Screen capture active · interpolation backend pending")
+            guardHandler.postDelayed(guardRunnable, GUARD_INTERVAL_MS)
+            DiagnosticsLogger.log(DiagnosticLevel.INFO, "FRAME_CAPTURE", "Low-power capture started at ${width}x${height}; 10fps cap; max 30s; interpolation inactive")
+            updateNotification("Low-power capture active · auto-stop in 30s max")
             START_NOT_STICKY
         } catch (error: Exception) {
             DiagnosticsLogger.log(DiagnosticLevel.ERROR, "FRAME_CAPTURE", "Capture start failed: ${error.javaClass.simpleName}")
@@ -127,6 +168,7 @@ class FrameCaptureService : Service() {
     private fun stopCapture() {
         if (stopping) return
         stopping = true
+        guardHandler.removeCallbacks(guardRunnable)
 
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -175,5 +217,8 @@ class FrameCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_RESULT_DATA = "projection_result_data"
         private const val NOTIFICATION_ID = 7401
+        private const val MAX_SESSION_MS = 30_000L
+        private const val GUARD_INTERVAL_MS = 2_000L
+        private const val FRAME_INTERVAL_MS = 100L
     }
 }
