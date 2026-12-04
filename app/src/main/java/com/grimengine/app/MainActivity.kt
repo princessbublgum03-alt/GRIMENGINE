@@ -367,7 +367,7 @@ private fun Dashboard(
                 Text("PER-GAME OPENGL ES DRIVER SELECTION", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Button(
                     onClick = {
-                        gameModeScope.launch {
+                        angleScope.launch {
                             angleBusy = true
                             angleReport = onInspectAngle(gamePackage)
                             angleStatus = angleReport ?: "SHIZUKU USER SERVICE NOT CONNECTED"
