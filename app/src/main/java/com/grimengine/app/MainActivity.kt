@@ -202,14 +202,13 @@ private fun Dashboard(
     }
     // Shizuku is the only privileged access backend exposed by GRIMENGINE.
     val accessMode = RustPolicyBridge.AccessMode.SHIZUKU
-    val capabilities = remember(data, rootAccess, shizuku) {
+    val capabilities = remember(data, shizuku) {
         capabilityRegistry.discover(data, shizuku)
     }
     val policyDecision = remember(
         data.batteryLevel.value,
         data.thermalStatus.value,
         requestedProfile,
-        rootAccess.status,
         shizuku.permissionGranted,
         shizuku.serverUid,
         batterySaverEnabled
