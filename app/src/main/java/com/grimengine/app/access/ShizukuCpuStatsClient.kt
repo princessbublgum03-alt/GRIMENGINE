@@ -33,13 +33,10 @@ class ShizukuCpuStatsClient(context: Context) {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            // A temporary disconnect may be followed by Android reconnecting
+            // this same binding; readProcStat() performs a bounded rebind if it
+            // is still disconnected at the next poll.
             remote = null
-            synchronized(this@ShizukuCpuStatsClient) {
-                // Android has disconnected the UserService. Permit a fresh bind
-                // on the next telemetry poll instead of remaining stuck in a
-                // permanently "bind requested" state.
-                bindRequested = false
-            }
         }
 
         override fun onBindingDied(name: ComponentName?) {
@@ -88,7 +85,7 @@ class ShizukuCpuStatsClient(context: Context) {
     suspend fun readProcStat(): String? = withContext(Dispatchers.IO) {
         val service = remote
         if (service == null) {
-            bind()
+            reconnect()
             return@withContext null
         }
         try {
@@ -96,14 +93,10 @@ class ShizukuCpuStatsClient(context: Context) {
             if (uid != 2000 && uid != 0) return@withContext null
             service.readProcStat().takeIf { it.startsWith("cpu ") && it.length <= 512 }
         } catch (_: RemoteException) {
-            remote = null
-            synchronized(this@ShizukuCpuStatsClient) { bindRequested = false }
-            bind()
+            reconnect()
             null
         } catch (_: RuntimeException) {
-            remote = null
-            synchronized(this@ShizukuCpuStatsClient) { bindRequested = false }
-            bind()
+            reconnect()
             null
         }
     }
@@ -137,13 +130,16 @@ class ShizukuCpuStatsClient(context: Context) {
         }
     }
 
-    fun isConnected(): Boolean {
-        val connected = runCatching { remote?.asBinder()?.pingBinder() == true }.getOrDefault(false)
-        if (!connected) {
-            remote = null
-            synchronized(this) { bindRequested = false }
-            bind()
+    @Synchronized
+    private fun reconnect() {
+        if (bindRequested) {
+            runCatching { Shizuku.unbindUserService(args, connection, true) }
         }
-        return connected
+        remote = null
+        bindRequested = false
+        bind()
     }
+
+    fun isConnected(): Boolean =
+        runCatching { remote?.asBinder()?.pingBinder() == true }.getOrDefault(false)
 }
