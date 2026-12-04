@@ -11,6 +11,8 @@ import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.Environment
+import android.os.StatFs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -120,6 +122,7 @@ class MainActivity : ComponentActivity() {
             val gameScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             var memorySummary by remember { mutableStateOf(readMemorySummary(applicationContext)) }
+            var storageSummary by remember { mutableStateOf(readStorageSummary(applicationContext)) }
             LaunchedEffect(Unit) {
                 while (true) {
                     delay(5_000)
@@ -133,6 +136,7 @@ class MainActivity : ComponentActivity() {
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                     memorySummary = readMemorySummary(applicationContext)
+                    storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
                 }
             }
             MaterialTheme(colorScheme = darkColorScheme(
@@ -147,6 +151,7 @@ class MainActivity : ComponentActivity() {
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
                     memorySummary = memorySummary,
+                    storageSummary = storageSummary,
                     onStopBackgroundApp = { packageName ->
                         runCatching { getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName) }
                             .onSuccess { DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_SESSION", "Requested background-process stop for $packageName") }
@@ -179,6 +184,7 @@ private fun Dashboard(
     onAdaptiveToggle: () -> Unit,
     batterySaverEnabled: Boolean,
     memorySummary: String,
+    storageSummary: String,
     onStopBackgroundApp: (String) -> Unit,
     onRequestShizukuAccess: () -> Unit,
 ) {
@@ -385,6 +391,9 @@ private fun Dashboard(
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("MEMORY STATUS", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Text(memorySummary, color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("FLASH STORAGE CARE", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(storageSummary, color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 15.sp)
+                Text("LOW-WRITE POLICY: diagnostics stay in a bounded in-memory ring buffer; no periodic log files, cache churn, defragmentation or forced TRIM. Android manages flash translation, garbage collection and discard operations.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
                 Text("BACKGROUND APP CONTROL", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Text("Choose a non-system app below to request Android to kill its background process. This is not force-stop; foreground apps, system apps and the selected game are excluded. Android may restart background apps.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
                 installedGames.filter { !it.isSystem && it.packageName != gamePackage }.take(8).forEach { app ->
@@ -540,6 +549,19 @@ private fun readMemorySummary(context: Context): String {
     val totalMb = info.totalMem / (1024 * 1024)
     val usedMb = (info.totalMem - info.availMem).coerceAtLeast(0) / (1024 * 1024)
     return "AVAILABLE ${availableMb} MB · USED ${usedMb} MB · TOTAL ${totalMb} MB · LOW=${info.lowMemory}"
+}
+
+
+private fun readStorageSummary(context: Context): String {
+    return runCatching {
+        val stat = StatFs(Environment.getDataDirectory().absolutePath)
+        val total = stat.totalBytes
+        val available = stat.availableBytes
+        val usedPercent = if (total > 0L) (((total - available).coerceAtLeast(0L) * 100L) / total) else 0L
+        val cacheBytes = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        fun format(bytes: Long): String = String.format(java.util.Locale.US, "%.2f GiB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+        "DATA FREE ${format(available)} · USED ${usedPercent}% · APP CACHE ${format(cacheBytes)}"
+    }.getOrElse { "STORAGE METRICS UNAVAILABLE · ${it.javaClass.simpleName}" }
 }
 
 private fun adaptiveDecision(data: DeviceSnapshot, batterySaver: Boolean, enabled: Boolean): Pair<String, String> {
