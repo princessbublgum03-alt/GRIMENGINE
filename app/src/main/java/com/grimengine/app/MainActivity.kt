@@ -181,7 +181,7 @@ private fun Dashboard(
     var angleStatus by remember { mutableStateOf("INSPECT SELECTED GAME") }
     var angleReport by remember { mutableStateOf<String?>(null) }
     var pendingAngleDriver by remember { mutableStateOf<String?>(null) }
-    val gameModeScope = rememberCoroutineScope()
+    val angleScope = rememberCoroutineScope()
     LaunchedEffect(context) {
         gamesLoading = true
         installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }
@@ -354,7 +354,7 @@ private fun Dashboard(
                 if (gameLaunchStatus.isNotBlank()) Text(gameLaunchStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(gamePackage.ifBlank { "PACKAGE NOT SELECTED" }, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { gameModeScope.launch { gamesLoading = true; installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }; gamesLoading = false } }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
+                    TextButton(onClick = { angleScope.launch { gamesLoading = true; installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }; gamesLoading = false } }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
                 }
             }
 
@@ -442,7 +442,7 @@ private fun Dashboard(
             }
 
             Section("08", "CONTROL MODULES")
-            Module("Per-game profiles", "Saved profile assignments", "PLANNED")
+            Module("Adaptive session rules", "Telemetry-driven safety decisions", "IN PROGRESS")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
