@@ -421,13 +421,13 @@ private fun Dashboard(
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("LOSSLESS-SCALING-STYLE CAPTURE PIPELINE", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Text(captureStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                Text("Android MediaProjection capture foundation. The user must approve each capture session. Current build acquires and releases frames for pipeline validation; Vulkan interpolation, upscaling and overlay presentation are not implemented yet. No FPS multiplier is advertised.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
+                Text("Battery-conscious validation only: half-resolution capture, a 10 fps sampling cap and a 30-second hard session limit. Capture is refused or stopped at SEVERE thermal status or battery at/below 20%. Vulkan interpolation, upscaling and overlay presentation are not implemented; no FPS multiplier is advertised.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
                 Button(onClick = {
                     val manager = context.getSystemService(android.media.projection.MediaProjectionManager::class.java)
                     if (manager != null) projectionLauncher.launch(manager.createScreenCaptureIntent())
                     else captureStatus = "MEDIA PROJECTION UNAVAILABLE"
                 }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)) {
-                    Text("START SCREEN CAPTURE", fontSize = 10.sp)
+                    Text("RUN 30S LOW-POWER CAPTURE TEST", fontSize = 10.sp)
                 }
                 Button(onClick = {
                     context.startService(Intent(context, FrameCaptureService::class.java).setAction(FrameCaptureService.ACTION_STOP))
