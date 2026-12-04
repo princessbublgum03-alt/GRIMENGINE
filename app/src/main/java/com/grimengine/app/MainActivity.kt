@@ -140,7 +140,9 @@ class MainActivity : ComponentActivity() {
                     batterySaverEnabled = batterySaverEnabled,
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
                     onInspectGameModes = { packageName -> shizukuCpuStatsClient.listGameModes(packageName) },
-                    onSetGameMode = { packageName, mode -> shizukuCpuStatsClient.setGameMode(packageName, mode) }
+                    onSetGameMode = { packageName, mode -> shizukuCpuStatsClient.setGameMode(packageName, mode) },
+                    onApplyAllCoreAffinity = { packageName -> shizukuCpuStatsClient.applyAllCoreAffinity(packageName) },
+                    onRestoreCpuAffinity = { packageName -> shizukuCpuStatsClient.restoreCpuAffinity(packageName) }
                 )
             }
         }
@@ -168,7 +170,9 @@ private fun Dashboard(
     batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit,
     onInspectGameModes: suspend (String) -> String?,
-    onSetGameMode: suspend (String, Int) -> String?
+    onSetGameMode: suspend (String, Int) -> String?,
+    onApplyAllCoreAffinity: suspend (String) -> String?,
+    onRestoreCpuAffinity: suspend (String) -> String?
 ) {
     val context = LocalContext.current
     var diagnosticsCopied by remember { mutableStateOf(false) }
@@ -183,6 +187,10 @@ private fun Dashboard(
     var gameModeBusy by remember { mutableStateOf(false) }
     var originalGameMode by remember { mutableStateOf<Int?>(null) }
     var availableGameModes by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var affinityBusy by remember { mutableStateOf(false) }
+    var affinityStatus by remember { mutableStateOf("SELECT A RUNNING GAME") }
+    var affinityApplied by remember { mutableStateOf(false) }
+    var pendingAffinityAction by remember { mutableStateOf<String?>(null) }
     var pendingGameMode by remember { mutableStateOf<Int?>(null) }
     val gameModeScope = rememberCoroutineScope()
     LaunchedEffect(context) {
@@ -586,13 +594,75 @@ private fun Dashboard(
                     dismissButton = { TextButton(onClick = { pendingGameMode = null }) { Text("CANCEL") } }
                 )
             }
-            Section("07", "CONTROL MODULES")
+
+            Section("07", "UNIVERSAL CPU AFFINITY")
+            Column(
+                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
+                    .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text("FORCE SELECTED GAME THREADS TO ALL ONLINE CPU CORES", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = { pendingAffinityAction = "APPLY" },
+                    enabled = !affinityBusy && gamePackage.isNotBlank() && shizuku.permissionGranted && shizuku.binderConnected && !affinityApplied,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                ) { Text(if (affinityBusy) "APPLYING..." else "APPLY ALL-CORE AFFINITY", fontSize = 9.sp) }
+                Button(
+                    onClick = { pendingAffinityAction = "RESTORE" },
+                    enabled = !affinityBusy && affinityApplied && shizuku.permissionGranted && shizuku.binderConnected,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
+                ) { Text("RESTORE ORIGINAL AFFINITY", fontSize = 9.sp) }
+                Text(affinityStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
+                Text(
+                    "Applies Linux CPU affinity to currently visible threads of the selected package using the fixed Android taskset binary. It does not create threads or guarantee higher FPS. Android may deny cross-app affinity to Shizuku UID 2000. Threads created later are not automatically changed.",
+                    color = Muted, fontSize = 9.sp, lineHeight = 14.sp
+                )
+            }
+            if (pendingAffinityAction != null) {
+                val action = pendingAffinityAction!!
+                AlertDialog(
+                    onDismissRequest = { pendingAffinityAction = null },
+                    title = { Text(if (action == "APPLY") "CONFIRM CPU AFFINITY" else "RESTORE CPU AFFINITY") },
+                    text = {
+                        Text(
+                            if (action == "APPLY")
+                                "Package: " + gamePackage + "\nGRIMENGINE will locate visible process threads, capture each original CPU mask, assign all online CPU cores and verify the result. If any thread fails, already changed threads will be rolled back. Android may deny this operation."
+                            else "Restore the captured original CPU affinity masks for package " + gamePackage + "?",
+                            color = Primary
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingAffinityAction = null
+                            affinityBusy = true
+                            gameModeScope.launch {
+                                val result = if (action == "APPLY") onApplyAllCoreAffinity(gamePackage)
+                                    else onRestoreCpuAffinity(gamePackage)
+                                affinityStatus = result ?: "SHIZUKU USER SERVICE NOT CONNECTED"
+                                if (action == "APPLY" && result?.startsWith("OK|") == true) affinityApplied = true
+                                if (action == "RESTORE" && result?.startsWith("OK|") == true) affinityApplied = false
+                                DiagnosticsLogger.log(
+                                    if (result?.startsWith("OK|") == true) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
+                                    "CPU_AFFINITY",
+                                    "action=" + action + " result=" + (result ?: "SERVICE_UNAVAILABLE")
+                                )
+                                affinityBusy = false
+                            }
+                        }) { Text("CONFIRM") }
+                    },
+                    dismissButton = { TextButton(onClick = { pendingAffinityAction = null }) { Text("CANCEL") } }
+                )
+            }
+
+            Section("08", "CONTROL MODULES")
             Module("Per-game profiles", "Saved profile assignments", "PLANNED")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("08", "DIAGNOSTICS")
+            Section("09", "DIAGNOSTICS")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -658,7 +728,7 @@ private fun Dashboard(
                 )
             }
 
-            Section("09", "EXECUTION POLICY")
+            Section("10", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
