@@ -40,9 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.grimengine.app.access.CapabilityStatus
 import com.grimengine.app.access.DeviceCapabilityRegistry
-import com.grimengine.app.access.RootAccessController
-import com.grimengine.app.access.RootAccessState
-import com.grimengine.app.access.RootAccessStatus
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.app.access.ShizukuCpuStatsClient
@@ -114,10 +111,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
             var requestedProfile by remember { mutableStateOf(RustPolicyBridge.Profile.BALANCED) }
-            val rootAccessController = remember { RootAccessController() }
             val coroutineScope = rememberCoroutineScope()
-            var rootAccess by remember { mutableStateOf(RootAccessState()) }
-            var rootCheckRunning by remember { mutableStateOf(false) }
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
             LaunchedEffect(Unit) {
                 while (true) {
@@ -142,21 +136,6 @@ class MainActivity : ComponentActivity() {
                     capabilityRegistry = capabilityRegistry,
                     requestedProfile = requestedProfile,
                     onProfileSelected = { requestedProfile = it },
-                    rootAccess = rootAccess,
-                    rootCheckRunning = rootCheckRunning,
-                    onCheckRoot = {
-                        if (!rootCheckRunning) {
-                            coroutineScope.launch {
-                                rootCheckRunning = true
-                                rootAccess = rootAccessController.checkExplicitly()
-                                DiagnosticsLogger.log(
-                                    if (rootAccess.status == RootAccessStatus.AVAILABLE) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
-                                    "ROOT", "status=${rootAccess.status}, detail=${rootAccess.detail}"
-                                )
-                                rootCheckRunning = false
-                            }
-                        }
-                    },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
@@ -185,9 +164,6 @@ private fun Dashboard(
     capabilityRegistry: DeviceCapabilityRegistry,
     requestedProfile: RustPolicyBridge.Profile,
     onProfileSelected: (RustPolicyBridge.Profile) -> Unit,
-    rootAccess: RootAccessState,
-    rootCheckRunning: Boolean,
-    onCheckRoot: () -> Unit,
     shizuku: ShizukuAccessState,
     batterySaverEnabled: Boolean,
     onRequestShizukuAccess: () -> Unit,
@@ -224,14 +200,10 @@ private fun Dashboard(
         "SHUTDOWN" -> RustPolicyBridge.ThermalLevel.SHUTDOWN
         else -> RustPolicyBridge.ThermalLevel.UNKNOWN
     }
-    val rootAvailable = rootAccess.status == RootAccessStatus.AVAILABLE || shizuku.serverUid == 0
-    val accessMode = when {
-        rootAvailable -> RustPolicyBridge.AccessMode.ROOT
-        shizuku.permissionGranted -> RustPolicyBridge.AccessMode.SHIZUKU
-        else -> RustPolicyBridge.AccessMode.NON_ROOT
-    }
+    // Shizuku is the only privileged access backend exposed by GRIMENGINE.
+    val accessMode = RustPolicyBridge.AccessMode.SHIZUKU
     val capabilities = remember(data, rootAccess, shizuku) {
-        capabilityRegistry.discover(data, rootAccess, shizuku)
+        capabilityRegistry.discover(data, shizuku)
     }
     val policyDecision = remember(
         data.batteryLevel.value,
@@ -245,7 +217,7 @@ private fun Dashboard(
         RustPolicyBridge.evaluate(
             requestedProfile = requestedProfile,
             accessMode = accessMode,
-            backendAuthorized = rootAvailable || shizuku.permissionGranted,
+            backendAuthorized = shizuku.permissionGranted && shizuku.binderConnected,
             batteryPercent = data.batteryLevel.value,
             batterySaverEnabled = batterySaverEnabled,
             thermalLevel = thermalLevel
@@ -307,11 +279,7 @@ private fun Dashboard(
                 if (shizuku.permissionGranted) {
                     Text("SERVER IDENTITY: ${shizuku.serverMode}", color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Tag("NON-ROOT", !shizuku.permissionGranted)
-                    Tag("SHIZUKU", shizuku.permissionGranted)
-                    Tag("ROOT", rootAvailable)
-                }
+                Tag("SHIZUKU ONLY", shizuku.permissionGranted)
                 Button(
                     onClick = onRequestShizukuAccess,
                     enabled = shizuku.binderConnected && !shizuku.permissionGranted,
@@ -333,26 +301,7 @@ private fun Dashboard(
                     fontSize = 10.sp,
                     lineHeight = 15.sp
                 )
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-                Text("ROOT BACKEND", color = Primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(rootAccess.detail, color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
-                Button(
-                    onClick = onCheckRoot,
-                    enabled = !rootCheckRunning,
-                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
-                ) {
-                    Text(
-                        if (rootCheckRunning) "CHECKING ROOT..." else "CHECK ROOT ACCESS",
-                        fontSize = 10.sp,
-                        letterSpacing = .5.sp
-                    )
-                }
-                Text(
-                    "The check runs only after this button is pressed and executes the fixed read-only command: su -c id.",
-                    color = Muted,
-                    fontSize = 10.sp,
-                    lineHeight = 15.sp
-                )
+
             }
 
             Section("04", "STELLAR POLICY ENGINE")
@@ -651,7 +600,7 @@ private fun Dashboard(
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Text(
-                    "Скопируй полный отчёт и отправь его сюда. Внутри — данные устройства, состояния датчиков, Root/Shizuku, возможности адаптеров, решение Stellar и журнал последних событий.",
+                    "Скопируй полный отчёт и отправь его сюда. Внутри — данные устройства, состояния датчиков, Shizuku, возможности адаптеров, решение Stellar и журнал последних событий.",
                     color = Muted, fontSize = 10.sp, lineHeight = 15.sp
                 )
                 Button(
@@ -673,8 +622,8 @@ private fun Dashboard(
                                 "battery_saver" to batterySaverEnabled.toString()
                             ),
                             access = linkedMapOf(
-                                "root_status" to rootAccess.status.name,
-                                "root_detail" to rootAccess.detail,
+                                "root_status" to "DISABLED_BY_PRODUCT_CONFIGURATION",
+                                "root_detail" to "Root backend is not exposed; Shizuku is the only privileged access mode",
                                 "shizuku_binder_connected" to shizuku.binderConnected.toString(),
                                 "shizuku_permission_granted" to shizuku.permissionGranted.toString(),
                                 "shizuku_server_uid" to (shizuku.serverUid?.toString() ?: "unknown"),
@@ -690,7 +639,7 @@ private fun Dashboard(
                                 "native_available" to RustPolicyBridge.nativeAvailable.toString(),
                                 "requested_profile" to requestedProfile.name,
                                 "access_mode" to accessMode.name,
-                                "backend_authorized" to (rootAvailable || shizuku.permissionGranted).toString(),
+                                "backend_authorized" to (shizuku.permissionGranted && shizuku.binderConnected).toString(),
                                 "thermal_level" to thermalLevel.name,
                                 "decision" to (policyDecision?.toString() ?: "unavailable")
                             )
