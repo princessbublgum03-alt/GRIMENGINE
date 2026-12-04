@@ -142,7 +142,8 @@ class MainActivity : ComponentActivity() {
                     onInspectGameModes = { packageName -> shizukuCpuStatsClient.listGameModes(packageName) },
                     onSetGameMode = { packageName, mode -> shizukuCpuStatsClient.setGameMode(packageName, mode) },
                     onApplyAllCoreAffinity = { packageName -> shizukuCpuStatsClient.applyAllCoreAffinity(packageName) },
-                    onRestoreCpuAffinity = { packageName -> shizukuCpuStatsClient.restoreCpuAffinity(packageName) }
+                    onInspectAngle = { packageName -> shizukuCpuStatsClient.inspectAngle(packageName) },
+                    onSetAngleDriver = { packageName, driver -> shizukuCpuStatsClient.setAngleDriver(packageName, driver) }
                 )
             }
         }
@@ -171,8 +172,8 @@ private fun Dashboard(
     onRequestShizukuAccess: () -> Unit,
     onInspectGameModes: suspend (String) -> String?,
     onSetGameMode: suspend (String, Int) -> String?,
-    onApplyAllCoreAffinity: suspend (String) -> String?,
-    onRestoreCpuAffinity: suspend (String) -> String?
+    onInspectAngle: suspend (String) -> String?,
+    onSetAngleDriver: suspend (String, String) -> String?
 ) {
     val context = LocalContext.current
     var diagnosticsCopied by remember { mutableStateOf(false) }
@@ -187,10 +188,10 @@ private fun Dashboard(
     var gameModeBusy by remember { mutableStateOf(false) }
     var originalGameMode by remember { mutableStateOf<Int?>(null) }
     var availableGameModes by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var affinityBusy by remember { mutableStateOf(false) }
-    var affinityStatus by remember { mutableStateOf("SELECT A RUNNING GAME") }
-    var affinityApplied by remember { mutableStateOf(false) }
-    var pendingAffinityAction by remember { mutableStateOf<String?>(null) }
+    var angleBusy by remember { mutableStateOf(false) }
+    var angleStatus by remember { mutableStateOf("INSPECT SELECTED GAME") }
+    var angleReport by remember { mutableStateOf<String?>(null) }
+    var pendingAngleDriver by remember { mutableStateOf<String?>(null) }
     var pendingGameMode by remember { mutableStateOf<Int?>(null) }
     val gameModeScope = rememberCoroutineScope()
     LaunchedEffect(context) {
@@ -595,64 +596,86 @@ private fun Dashboard(
                 )
             }
 
-            Section("07", "UNIVERSAL CPU AFFINITY")
+            Section("07", "ANGLE GRAPHICS DRIVER")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Text("FORCE SELECTED GAME THREADS TO ALL ONLINE CPU CORES", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("PER-GAME OPENGL ES DRIVER SELECTION", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Button(
-                    onClick = { pendingAffinityAction = "APPLY" },
-                    enabled = !affinityBusy && gamePackage.isNotBlank() && shizuku.permissionGranted && shizuku.binderConnected && !affinityApplied,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
-                ) { Text(if (affinityBusy) "APPLYING..." else "APPLY ALL-CORE AFFINITY", fontSize = 9.sp) }
-                Button(
-                    onClick = { pendingAffinityAction = "RESTORE" },
-                    enabled = !affinityBusy && affinityApplied && shizuku.permissionGranted && shizuku.binderConnected,
+                    onClick = {
+                        gameModeScope.launch {
+                            angleBusy = true
+                            angleReport = onInspectAngle(gamePackage)
+                            angleStatus = angleReport ?: "SHIZUKU USER SERVICE NOT CONNECTED"
+                            DiagnosticsLogger.log(DiagnosticLevel.INFO, "ANGLE", "Inspected per-game ANGLE settings")
+                            angleBusy = false
+                        }
+                    },
+                    enabled = !angleBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
-                ) { Text("RESTORE ORIGINAL AFFINITY", fontSize = 9.sp) }
-                Text(affinityStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
+                ) { Text(if (angleBusy) "CHECKING..." else "INSPECT ANGLE SUPPORT", fontSize = 9.sp) }
+                angleReport?.let { Text(it, color = Muted, fontSize = 9.sp, lineHeight = 14.sp) }
+                Text(angleStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Button(
+                        onClick = { pendingAngleDriver = "angle" },
+                        enabled = !angleBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                    ) { Text("USE ANGLE", fontSize = 9.sp) }
+                    Button(
+                        onClick = { pendingAngleDriver = "default" },
+                        enabled = !angleBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
+                    ) { Text("RESTORE DEFAULT", fontSize = 9.sp) }
+                }
                 Text(
-                    "Applies Linux CPU affinity to currently visible threads of the selected package using the fixed Android taskset binary. It does not create threads or guarantee higher FPS. Android may deny cross-app affinity to Shizuku UID 2000. Threads created later are not automatically changed.",
+                    "ANGLE selection applies only to the selected package and only affects OpenGL ES apps. The game must be fully restarted. Vulkan games are not switched. Global ANGLE mode is never enabled.",
                     color = Muted, fontSize = 9.sp, lineHeight = 14.sp
                 )
             }
-            if (pendingAffinityAction != null) {
-                val action = pendingAffinityAction!!
+            if (pendingAngleDriver != null) {
+                val targetDriver = pendingAngleDriver!!
                 AlertDialog(
-                    onDismissRequest = { pendingAffinityAction = null },
-                    title = { Text(if (action == "APPLY") "CONFIRM CPU AFFINITY" else "RESTORE CPU AFFINITY") },
+                    onDismissRequest = { pendingAngleDriver = null },
+                    title = { Text(if (targetDriver == "angle") "ENABLE ANGLE FOR THIS GAME?" else "RESTORE DEFAULT GRAPHICS DRIVER?") },
                     text = {
                         Text(
-                            if (action == "APPLY")
-                                "Package: " + gamePackage + "\nGRIMENGINE will locate visible process threads, capture each original CPU mask, assign all online CPU cores and verify the result. If any thread fails, already changed threads will be rolled back. Android may deny this operation."
-                            else "Restore the captured original CPU affinity masks for package " + gamePackage + "?",
+                            "Package: " + gamePackage + "\nDriver: " + targetDriver.uppercase() +
+                                "\n\nOnly this game's OpenGL ES driver preference will change. Existing preferences for other apps are preserved. Restart the game to test it.",
                             color = Primary
                         )
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            pendingAffinityAction = null
-                            affinityBusy = true
+                            pendingAngleDriver = null
                             gameModeScope.launch {
-                                val result = if (action == "APPLY") onApplyAllCoreAffinity(gamePackage)
-                                    else onRestoreCpuAffinity(gamePackage)
-                                affinityStatus = result ?: "SHIZUKU USER SERVICE NOT CONNECTED"
-                                if (action == "APPLY" && result?.startsWith("OK|") == true) affinityApplied = true
-                                if (action == "RESTORE" && result?.startsWith("OK|") == true) affinityApplied = false
+                                angleBusy = true
+                                val result = onSetAngleDriver(gamePackage, targetDriver)
+                                val verified = onInspectAngle(gamePackage)
+                                angleReport = verified
+                                angleStatus = when {
+                                    result?.startsWith("OK|") == true && verified?.contains("driver=" + targetDriver) == true ->
+                                        "VERIFIED: " + targetDriver.uppercase() + " — RESTART GAME"
+                                    result?.startsWith("ERROR|ANGLE_PACKAGE_NOT_FOUND") == true ->
+                                        "ANGLE NOT INSTALLED ON THIS FIRMWARE"
+                                    result?.startsWith("ERROR|") == true -> result
+                                    else -> "CHANGE NOT VERIFIED: " + (result ?: "SERVICE UNAVAILABLE")
+                                }
                                 DiagnosticsLogger.log(
-                                    if (result?.startsWith("OK|") == true) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
-                                    "CPU_AFFINITY",
-                                    "action=" + action + " result=" + (result ?: "SERVICE_UNAVAILABLE")
+                                    if (angleStatus.startsWith("VERIFIED")) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
+                                    "ANGLE",
+                                    "package=" + gamePackage + " driver=" + targetDriver + " result=" + angleStatus
                                 )
-                                affinityBusy = false
+                                angleBusy = false
                             }
-                        }) { Text("CONFIRM") }
+                        }) { Text("APPLY") }
                     },
-                    dismissButton = { TextButton(onClick = { pendingAffinityAction = null }) { Text("CANCEL") } }
+                    dismissButton = { TextButton(onClick = { pendingAngleDriver = null }) { Text("CANCEL") } }
                 )
             }
 
