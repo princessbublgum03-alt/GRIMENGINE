@@ -53,6 +53,7 @@ import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.app.access.ShizukuCpuStatsClient
 import com.grimengine.app.access.CpuClusterMonitor
+import com.grimengine.app.access.AdaptiveCpuPolicy
 import com.grimengine.app.diagnostics.DiagnosticsLogger
 import com.grimengine.app.diagnostics.DiagnosticLevel
 import com.grimengine.core.model.DeviceSnapshot
@@ -122,6 +123,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
             val cpuClusterMonitor = remember { CpuClusterMonitor() }
+            val adaptiveCpuPolicy = remember { AdaptiveCpuPolicy() }
+            var adaptivePolicyTitle by remember { mutableStateOf("ADAPTIVE POLICY · WAITING") }
+            var adaptivePolicyDetail by remember { mutableStateOf("Waiting for observed per-core telemetry.") }
             var cpuClusterSummary by remember { mutableStateOf("PER-CORE CPU TELEMETRY · WAITING FOR SHIZUKU") }
             var adaptiveEnabled by remember { mutableStateOf(true) }
             val gameScope = rememberCoroutineScope()
@@ -153,7 +157,17 @@ class MainActivity : ComponentActivity() {
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                     memorySummary = withContext(Dispatchers.IO) { readMemorySummary(applicationContext) }
-                    memoryPressureSummary = withContext(Dispatchers.IO) { MemoryPressureMonitor.inspect(applicationContext).summary() }
+                    val memoryPressure = withContext(Dispatchers.IO) { MemoryPressureMonitor.inspect(applicationContext) }
+                    memoryPressureSummary = memoryPressure.summary()
+                    val policyDecision = adaptiveCpuPolicy.evaluate(
+                        cores = coreReadings,
+                        thermalStatus = snapshot.thermalStatus.value,
+                        thermalObserved = snapshot.thermalStatus.state.name == "OBSERVED",
+                        batterySaver = batterySaverEnabled,
+                        memoryPressure = memoryPressure.level.name
+                    )
+                    adaptivePolicyTitle = policyDecision.title
+                    adaptivePolicyDetail = policyDecision.detail
                     if (System.currentTimeMillis() - lastStorageCheckMs >= 60_000L) {
                         storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
                         lastStorageCheckMs = System.currentTimeMillis()
@@ -168,6 +182,8 @@ class MainActivity : ComponentActivity() {
                     data = snapshot,
                     capabilityRegistry = capabilityRegistry,
                     adaptiveEnabled = adaptiveEnabled,
+                    adaptivePolicyTitle = adaptivePolicyTitle,
+                    adaptivePolicyDetail = adaptivePolicyDetail,
                     onAdaptiveToggle = { adaptiveEnabled = !adaptiveEnabled },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
@@ -206,6 +222,8 @@ private fun Dashboard(
     capabilityRegistry: DeviceCapabilityRegistry,
     shizuku: ShizukuAccessState,
     adaptiveEnabled: Boolean,
+    adaptivePolicyTitle: String,
+    adaptivePolicyDetail: String,
     onAdaptiveToggle: () -> Unit,
     batterySaverEnabled: Boolean,
     memorySummary: String,
@@ -248,7 +266,7 @@ private fun Dashboard(
         gamesLoading = false
     }
     val thermalStatus = data.thermalStatus.value?.uppercase() ?: "UNKNOWN"
-    val adaptiveDecision = adaptiveDecision(data, batterySaverEnabled, adaptiveEnabled)
+    val adaptiveDecision = if (adaptiveEnabled) adaptivePolicyTitle to adaptivePolicyDetail else "ADAPTIVE CONTROL OFF" to "Telemetry continues while the dashboard is visible; adaptive policy evaluation is paused."
     val accessModeLabel = "SHIZUKU"
     val capabilities = remember(data, shizuku) {
         capabilityRegistry.discover(data, shizuku)
@@ -591,18 +609,6 @@ private fun readStorageSummary(context: Context): String {
         fun format(bytes: Long): String = String.format(java.util.Locale.US, "%.2f GiB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
         "DATA FREE ${format(available)} · USED ${usedPercent}% · APP CACHE ${format(cacheBytes)}"
     }.getOrElse { "STORAGE METRICS UNAVAILABLE · ${it.javaClass.simpleName}" }
-}
-
-private fun adaptiveDecision(data: DeviceSnapshot, batterySaver: Boolean, enabled: Boolean): Pair<String, String> {
-    if (!enabled) return "ADAPTIVE CONTROL OFF" to "Telemetry continues to be collected; adaptive safety evaluation is paused."
-    val thermal = data.thermalStatus.value?.uppercase()
-    val battery = data.batteryLevel.value
-    val cpu = data.cpu.value?.toFloatOrNull()
-    if (thermal in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) return "THERMAL SAFETY GUARD" to if (battery != null && battery <= 15) "CRITICAL COMBINATION: thermal=$thermal and battery=${battery}%. Stop gaming, disconnect heavy workloads and let the device cool. GRIMENGINE cannot force hardware clock changes." else "Thermal status is $thermal. Stop gaming and avoid additional workload until the device cools. Automatic clock or governor changes are not available."
-    if (batterySaver || (battery != null && battery <= 15)) return "POWER CONSERVATION GUARD" to if (batterySaver) "Android battery saver is active." else "Battery is at or below 15%."
-    if (thermal == null || data.thermalStatus.state.name != "OBSERVED" || battery == null || data.batteryLevel.state.name != "OBSERVED") return "LIMITED — TELEMETRY INCOMPLETE" to "Thermal status or battery level is not verified. The controller will not infer a safe performance state."
-    if (cpu != null && data.cpu.state.name == "OBSERVED" && cpu >= 85f) return "HIGH CPU LOAD" to "Observed CPU load is ${cpu.toInt()}%. Continue monitoring; no unsupported system tuning is attempted."
-    return "NORMAL ADAPTIVE SUPERVISION" to "Thermal and battery readings are within the conservative operating range. No intervention is currently required."
 }
 
 @Composable private fun Section(n: String, title: String) {
