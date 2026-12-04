@@ -114,8 +114,15 @@ class GrimCpuUserService : IGrimCpuService.Stub() {
             return "ERROR|ANGLE_DRIVER_LIST_WRITE_DENIED"
         }
 
-        val checkPackages = csv(readSetting("angle_gl_driver_selection_pkgs"))
-        val checkValues = csv(readSetting("angle_gl_driver_selection_values"))
+        val verifiedPackagesRaw = readSetting("angle_gl_driver_selection_pkgs")
+        val verifiedValuesRaw = readSetting("angle_gl_driver_selection_values")
+        if (verifiedPackagesRaw == null || verifiedValuesRaw == null) {
+            writeSetting("angle_gl_driver_selection_pkgs", oldPackages)
+            writeSetting("angle_gl_driver_selection_values", oldValues)
+            return "ERROR|ANGLE_VERIFY_READ_FAILED"
+        }
+        val checkPackages = csv(verifiedPackagesRaw)
+        val checkValues = csv(verifiedValuesRaw)
         if (checkPackages.size != checkValues.size) {
             writeSetting("angle_gl_driver_selection_pkgs", oldPackages)
             writeSetting("angle_gl_driver_selection_values", oldValues)
