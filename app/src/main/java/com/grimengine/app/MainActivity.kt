@@ -52,6 +52,7 @@ import com.grimengine.app.access.DeviceCapabilityRegistry
 import com.grimengine.app.access.ShizukuAccessController
 import com.grimengine.app.access.ShizukuAccessState
 import com.grimengine.app.access.ShizukuCpuStatsClient
+import com.grimengine.app.access.CpuClusterMonitor
 import com.grimengine.app.diagnostics.DiagnosticsLogger
 import com.grimengine.app.diagnostics.DiagnosticLevel
 import com.grimengine.core.model.DeviceSnapshot
@@ -119,6 +120,8 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             var snapshot by remember { mutableStateOf(telemetry.snapshot()) }
+            val cpuClusterMonitor = remember { CpuClusterMonitor() }
+            var cpuClusterSummary by remember { mutableStateOf("PER-CORE CPU TELEMETRY · WAITING FOR SHIZUKU") }
             var adaptiveEnabled by remember { mutableStateOf(true) }
             val gameScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
@@ -131,6 +134,11 @@ class MainActivity : ComponentActivity() {
                 while (true) {
                     delay(5_000)
                     val privilegedCpuSample = shizukuCpuStatsClient.readProcStat()
+                    val topologyPayload = shizukuCpuStatsClient.readCpuTopology()
+                    val coreReadings = cpuClusterMonitor.update(topologyPayload)
+                    cpuClusterSummary = if (coreReadings.isEmpty()) "PER-CORE CPU TELEMETRY UNAVAILABLE" else coreReadings.take(12).joinToString("   ") { core ->
+                        "CPU${core.id} ${core.utilizationPercent?.let { "$it%" } ?: "BASELINE"} · ${core.frequencyMhz?.let { "${it}MHz" } ?: "FREQ N/A"}"
+                    }
                     snapshot = telemetry.snapshot(privilegedCpuSample)
                     if (privilegedCpuSample != null) {
                         DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "SHIZUKU_CPU", "Read aggregate CPU counters via UserService; serviceConnected=${shizukuCpuStatsClient.isConnected()}")
@@ -159,6 +167,7 @@ class MainActivity : ComponentActivity() {
                     batterySaverEnabled = batterySaverEnabled,
                     memorySummary = memorySummary,
                     storageSummary = storageSummary,
+                    cpuClusterSummary = cpuClusterSummary,
                     onStopBackgroundApp = { packageName ->
                         runCatching { getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName) }
                             .onSuccess { DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_SESSION", "Requested background-process stop for $packageName") }
@@ -192,6 +201,7 @@ private fun Dashboard(
     batterySaverEnabled: Boolean,
     memorySummary: String,
     storageSummary: String,
+    cpuClusterSummary: String,
     onStopBackgroundApp: (String) -> Unit,
     onRequestShizukuAccess: () -> Unit,
 ) {
@@ -274,6 +284,11 @@ private fun Dashboard(
             }
             Text("GPU frequency is shown only when a GPU/Mali device advertises a valid current-frequency value through Linux devfreq. No vendor path or estimated clock is used.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
             Text("CPU load is calculated from consecutive /proc/stat samples. Shizuku provides fixed-path telemetry and bounded per-game controls. CPU frequency is read from CPUFreq nodes; game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(4.dp)).border(1.dp, Line, RoundedCornerShape(4.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("CPU CORE / CLUSTER TELEMETRY", color = Brass, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                Text(cpuClusterSummary, color = Primary, fontSize = 9.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace)
+                Text("Per-core utilization comes from /proc/stat deltas. Frequencies are shown only for readable scaling_cur_freq nodes; cluster grouping is not guessed.", color = Muted, fontSize = 9.sp, lineHeight = 13.sp)
+            }
 
             Section("03", "ACCESS")
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
