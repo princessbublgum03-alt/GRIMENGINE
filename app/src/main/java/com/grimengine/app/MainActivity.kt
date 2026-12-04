@@ -3,10 +3,14 @@ package com.grimengine.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -15,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
@@ -27,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,8 +51,40 @@ import com.grimengine.app.diagnostics.DiagnosticsLogger
 import com.grimengine.app.diagnostics.DiagnosticLevel
 import com.grimengine.core.model.DeviceSnapshot
 import com.grimengine.core.telemetry.AndroidTelemetryProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+
+private data class InstalledGame(val label: String, val packageName: String, val icon: Bitmap)
+
+private fun loadInstalledGames(context: Context): List<InstalledGame> {
+    val pm = context.packageManager
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return pm.queryIntentActivities(launcherIntent, 0)
+        .mapNotNull { resolve ->
+            val app = resolve.activityInfo?.applicationInfo ?: return@mapNotNull null
+            val isGame = (app.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
+                app.category == ApplicationInfo.CATEGORY_GAME
+            if (!isGame || app.packageName == context.packageName) return@mapNotNull null
+            runCatching {
+                InstalledGame(
+                    label = resolve.loadLabel(pm).toString().ifBlank { app.packageName },
+                    packageName = app.packageName,
+                    icon = resolve.loadIcon(pm).let { drawable ->
+                        val size = 96
+                        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                        val canvas = android.graphics.Canvas(bitmap)
+                        drawable.setBounds(0, 0, size, size)
+                        drawable.draw(canvas)
+                        bitmap
+                    }
+                )
+            }.getOrNull()
+        }
+        .distinctBy { it.packageName }
+        .sortedBy { it.label.lowercase() }
+}
 
 private val Bg = Color(0xFF111211)
 private val Panel = Color(0xFF1A1C1A)
@@ -155,6 +194,9 @@ private fun Dashboard(
     val context = LocalContext.current
     var diagnosticsCopied by remember { mutableStateOf(false) }
     var gamePackage by remember { mutableStateOf("") }
+    var installedGames by remember { mutableStateOf<List<InstalledGame>>(emptyList()) }
+    var gamePickerExpanded by remember { mutableStateOf(false) }
+    var gamesLoading by remember { mutableStateOf(true) }
     var gameModeReport by remember { mutableStateOf<String?>(null) }
     var gameModeStatus by remember { mutableStateOf("INSPECT A GAME PACKAGE FIRST") }
     var gameModeBusy by remember { mutableStateOf(false) }
@@ -162,6 +204,11 @@ private fun Dashboard(
     var availableGameModes by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var pendingGameMode by remember { mutableStateOf<Int?>(null) }
     val gameModeScope = rememberCoroutineScope()
+    LaunchedEffect(context) {
+        gamesLoading = true
+        installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }
+        gamesLoading = false
+    }
     val thermalLevel = when (data.thermalStatus.value?.uppercase()) {
         "NORMAL" -> RustPolicyBridge.ThermalLevel.NOMINAL
         "LIGHT" -> RustPolicyBridge.ThermalLevel.LIGHT
@@ -398,17 +445,69 @@ private fun Dashboard(
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Text("TARGET GAME PACKAGE", color = Muted, fontSize = 9.sp)
-                OutlinedTextField(
-                    value = gamePackage,
-                    onValueChange = { gamePackage = it.trim() },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("com.example.game", color = Muted) },
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        color = Primary, fontSize = 12.sp, fontFamily = FontFamily.Monospace
-                    )
-                )
+                Text("SELECT INSTALLED GAME", color = Muted, fontSize = 9.sp)
+                Box {
+                    Button(
+                        onClick = { gamePickerExpanded = true },
+                        enabled = !gamesLoading && installedGames.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
+                    ) {
+                        val selected = installedGames.firstOrNull { it.packageName == gamePackage }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (selected != null) {
+                                Image(selected.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(30.dp))
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(selected?.label ?: if (gamePackage.isBlank()) "CHOOSE A GAME" else gamePackage, fontSize = 11.sp)
+                                if (selected != null) Text(selected.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                            }
+                            Text("▼", color = Brass, fontSize = 11.sp)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = gamePickerExpanded,
+                        onDismissRequest = { gamePickerExpanded = false },
+                        modifier = Modifier.fillMaxWidth(.88f).heightIn(max = 360.dp).background(Panel)
+                    ) {
+                        installedGames.forEach { game ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Image(game.icon.asImageBitmap(), contentDescription = null, modifier = Modifier.size(34.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text(game.label, color = Primary, fontSize = 11.sp)
+                                            Text(game.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    gamePackage = game.packageName
+                                    gamePickerExpanded = false
+                                    gameModeReport = null
+                                    originalGameMode = null
+                                    availableGameModes = emptySet()
+                                    gameModeStatus = "GAME SELECTED — INSPECT SUPPORTED MODES"
+                                }
+                            )
+                        }
+                    }
+                }
+                if (gamesLoading) Text("SCANNING INSTALLED GAMES...", color = Muted, fontSize = 9.sp)
+                else if (installedGames.isEmpty()) Text("NO LAUNCHABLE GAMES DETECTED. Android may not mark installed games as GAME category.", color = Brass, fontSize = 9.sp, lineHeight = 14.sp)
+                else Text("${installedGames.size} INSTALLED GAMES FOUND", color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(gamePackage.ifBlank { "PACKAGE NOT SELECTED" }, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        gameModeScope.launch {
+                            gamesLoading = true
+                            installedGames = withContext(Dispatchers.IO) { loadInstalledGames(context) }
+                            gamesLoading = false
+                        }
+                    }, enabled = !gamesLoading) { Text("REFRESH LIST", fontSize = 8.sp, color = Brass) }
+                }
                 Button(
                     onClick = {
                         gameModeScope.launch {
