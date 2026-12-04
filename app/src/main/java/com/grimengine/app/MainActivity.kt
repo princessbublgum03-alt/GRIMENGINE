@@ -15,6 +15,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -114,7 +117,9 @@ class MainActivity : ComponentActivity() {
                     },
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
-                    onRequestShizukuAccess = { shizukuAccessController.requestPermission() }
+                    onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
+                    onInspectGameModes = { packageName -> shizukuCpuStatsClient.listGameModes(packageName) },
+                    onSetGameMode = { packageName, mode -> shizukuCpuStatsClient.setGameMode(packageName, mode) }
                 )
             }
         }
@@ -143,10 +148,20 @@ private fun Dashboard(
     onCheckRoot: () -> Unit,
     shizuku: ShizukuAccessState,
     batterySaverEnabled: Boolean,
-    onRequestShizukuAccess: () -> Unit
+    onRequestShizukuAccess: () -> Unit,
+    onInspectGameModes: suspend (String) -> String?,
+    onSetGameMode: suspend (String, Int) -> String?
 ) {
     val context = LocalContext.current
     var diagnosticsCopied by remember { mutableStateOf(false) }
+    var gamePackage by remember { mutableStateOf("") }
+    var gameModeReport by remember { mutableStateOf<String?>(null) }
+    var gameModeStatus by remember { mutableStateOf("INSPECT A GAME PACKAGE FIRST") }
+    var gameModeBusy by remember { mutableStateOf(false) }
+    var originalGameMode by remember { mutableStateOf<Int?>(null) }
+    var availableGameModes by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var pendingGameMode by remember { mutableStateOf<Int?>(null) }
+    val gameModeScope = rememberCoroutineScope()
     val thermalLevel = when (data.thermalStatus.value?.uppercase()) {
         "NORMAL" -> RustPolicyBridge.ThermalLevel.NOMINAL
         "LIGHT" -> RustPolicyBridge.ThermalLevel.LIGHT
@@ -377,13 +392,124 @@ private fun Dashboard(
                 )
             }
 
-            Section("06", "CONTROL MODULES")
-            Module("Game profiles", "Per-game configuration", "PLANNED")
+            Section("06", "ANDROID GAME MODE")
+            Column(
+                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
+                    .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Text("TARGET GAME PACKAGE", color = Muted, fontSize = 9.sp)
+                OutlinedTextField(
+                    value = gamePackage,
+                    onValueChange = { gamePackage = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("com.example.game", color = Muted) },
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        color = Primary, fontSize = 12.sp, fontFamily = FontFamily.Monospace
+                    )
+                )
+                Button(
+                    onClick = {
+                        gameModeScope.launch {
+                            gameModeBusy = true
+                            gameModeReport = null
+                            originalGameMode = null
+                            availableGameModes = emptySet()
+                            val result = onInspectGameModes(gamePackage)
+                            val parsed = result?.let(::parseGameModeReport)
+                            if (parsed == null) {
+                                gameModeStatus = result ?: "SHIZUKU SERVICE NOT CONNECTED"
+                            } else {
+                                gameModeReport = result
+                                originalGameMode = parsed.first
+                                availableGameModes = parsed.second
+                                gameModeStatus = "BASELINE CAPTURED: ${gameModeName(parsed.first)}"
+                                DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_MODE", "Inspected Android Game Mode for selected package")
+                            }
+                            gameModeBusy = false
+                        }
+                    },
+                    enabled = !gameModeBusy && gamePackage.isNotBlank() && shizuku.permissionGranted,
+                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                ) { Text(if (gameModeBusy) "CHECKING..." else "INSPECT SUPPORTED MODES", fontSize = 9.sp) }
+                gameModeReport?.let { Text(it, color = Muted, fontSize = 9.sp, lineHeight = 14.sp) }
+                Text(gameModeStatus, color = Brass, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = { pendingGameMode = 2 },
+                        enabled = !gameModeBusy && 2 in availableGameModes && originalGameMode != null,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Primary)
+                    ) { Text("PERFORMANCE", fontSize = 8.sp) }
+                    Button(
+                        onClick = { pendingGameMode = 3 },
+                        enabled = !gameModeBusy && 3 in availableGameModes && originalGameMode != null,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
+                    ) { Text("BATTERY", fontSize = 8.sp) }
+                }
+                Button(
+                    onClick = { originalGameMode?.let { pendingGameMode = it } },
+                    enabled = !gameModeBusy && originalGameMode != null && originalGameMode in setOf(1, 2, 3) &&
+                        originalGameMode != parseCurrentGameMode(gameModeReport),
+                    colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
+                ) { Text("RESTORE CAPTURED MODE", fontSize = 9.sp) }
+                Text(
+                    "Changes only the selected game's Android Game Mode when the OS reports that mode as supported. Original mode is captured before changes; each operation requires confirmation and read-back verification. This does not change CPU/GPU clocks.",
+                    color = Muted, fontSize = 9.sp, lineHeight = 14.sp
+                )
+            }
+            if (pendingGameMode != null) {
+                val target = pendingGameMode!!
+                AlertDialog(
+                    onDismissRequest = { pendingGameMode = null },
+                    title = { Text("CONFIRM GAME MODE CHANGE") },
+                    text = {
+                        Text(
+                            "Package: $gamePackage\nCurrent mode: ${originalGameMode?.let(::gameModeName) ?: "unknown"}\nRequested mode: ${gameModeName(target)}\n\nGRIMENGINE will apply this mode and read it back. If verification fails, the captured original mode will be restored.",
+                            color = Primary
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingGameMode = null
+                            gameModeScope.launch {
+                                gameModeBusy = true
+                                val applied = onSetGameMode(gamePackage, target)
+                                val verified = onInspectGameModes(gamePackage)?.let(::parseGameModeReport)
+                                val verifiedMode = verified?.first
+                                if (applied?.startsWith("0|") == true && verifiedMode == target) {
+                                    gameModeReport = onInspectGameModes(gamePackage)
+                                    gameModeStatus = "VERIFIED: ${gameModeName(target)}"
+                                    DiagnosticsLogger.log(DiagnosticLevel.INFO, "GAME_MODE", "Android Game Mode applied and verified")
+                                } else {
+                                    val rollback = originalGameMode?.takeIf { it in setOf(1, 2, 3) }
+                                    val rollbackResult = rollback?.let { onSetGameMode(gamePackage, it) }
+                                    val afterRollback = onInspectGameModes(gamePackage)?.let(::parseGameModeReport)
+                                    gameModeReport = onInspectGameModes(gamePackage)
+                                    gameModeStatus = if (rollback != null && rollbackResult?.startsWith("0|") == true &&
+                                        afterRollback?.first == rollback) {
+                                        "APPLY FAILED — ORIGINAL MODE RESTORED"
+                                    } else {
+                                        "APPLY/VERIFY FAILED — CHECK DEVICE GAME MODE SUPPORT"
+                                    }
+                                    DiagnosticsLogger.log(DiagnosticLevel.ERROR, "GAME_MODE", gameModeStatus)
+                                }
+                                gameModeBusy = false
+                            }
+                        }) { Text("APPLY") }
+                    },
+                    dismissButton = { TextButton(onClick = { pendingGameMode = null }) { Text("CANCEL") } }
+                )
+            }
+            Section("07", "CONTROL MODULES")
+            Module("Per-game profiles", "Saved profile assignments", "PLANNED")
             Module("Performance HUD", "Verified session metrics", "PLANNED")
             Module("System diagnostics", "Device and capability report", "PLANNED")
             Module("Tuning engine", "Preview, apply and verify", "LOCKED")
 
-            Section("07", "DIAGNOSTICS")
+            Section("08", "DIAGNOSTICS")
             Column(
                 Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp))
                     .border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp),
@@ -449,7 +575,7 @@ private fun Dashboard(
                 )
             }
 
-            Section("08", "EXECUTION POLICY")
+            Section("09", "EXECUTION POLICY")
             Text("Every system change must be permission-gated, explicitly confirmed and verified after execution. Unsupported actions stay disabled.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -458,6 +584,32 @@ private fun Dashboard(
             }
         }
     }
+}
+
+private fun parseGameModeReport(report: String): Pair<Int, Set<Int>>? {
+    if (!report.startsWith("0|")) return null
+    val current = Regex("current mode: ([a-zA-Z]+)").find(report)?.groupValues?.getOrNull(1)
+        ?.let(::gameModeCode) ?: return null
+    val availableText = Regex("available game modes: \\[([^]]*)]").find(report)
+        ?.groupValues?.getOrNull(1) ?: return null
+    val available = availableText.split(',').mapNotNull { gameModeCode(it.trim()) }.toSet()
+    return current to available
+}
+
+private fun parseCurrentGameMode(report: String?): Int? = report?.let(::parseGameModeReport)?.first
+
+private fun gameModeCode(name: String): Int? = when (name.lowercase()) {
+    "standard" -> 1
+    "performance" -> 2
+    "battery" -> 3
+    else -> null
+}
+
+private fun gameModeName(mode: Int): String = when (mode) {
+    1 -> "STANDARD"
+    2 -> "PERFORMANCE"
+    3 -> "BATTERY"
+    else -> "UNKNOWN"
 }
 
 private fun policyReason(code: Int): String = when (code) {
