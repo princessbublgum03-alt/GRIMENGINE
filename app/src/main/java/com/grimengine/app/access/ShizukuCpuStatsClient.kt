@@ -20,6 +20,8 @@ class ShizukuCpuStatsClient(context: Context) {
     @Volatile private var bindRequested = false
     @Volatile var lastReadStatus: String = "NOT_READ_YET"
         private set
+    @Volatile var lastTopologyReadStatus: String = "NOT_READ_YET"
+        private set
 
     private val args = Shizuku.UserServiceArgs(
         ComponentName(appContext, GrimCpuUserService::class.java)
@@ -127,15 +129,30 @@ class ShizukuCpuStatsClient(context: Context) {
     }
 
     suspend fun readCpuTopology(): String? = withContext(Dispatchers.IO) {
-        val service = remote ?: return@withContext null
+        val service = remote
+        if (service == null) {
+            lastTopologyReadStatus = "SERVICE_NOT_CONNECTED"
+            reconnect()
+            return@withContext null
+        }
         try {
             val uid = service.getProcessUid()
-            if (uid != 2000 && uid != 0) return@withContext null
-            service.readCpuTopology().takeIf { it.length <= 8192 }
-        } catch (_: RemoteException) {
+            if (uid != 2000 && uid != 0) {
+                lastTopologyReadStatus = "UNTRUSTED_SERVICE_UID:" + uid
+                return@withContext null
+            }
+            val payload = service.readCpuTopology()
+            when {
+                payload.length > 8192 -> { lastTopologyReadStatus = "PAYLOAD_TOO_LARGE"; null }
+                payload.isBlank() -> { lastTopologyReadStatus = "EMPTY_TOPOLOGY_RESPONSE"; null }
+                else -> { lastTopologyReadStatus = "OK"; payload }
+            }
+        } catch (error: RemoteException) {
+            lastTopologyReadStatus = "REMOTE_EXCEPTION:" + error.javaClass.simpleName
             reconnect()
             null
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            lastTopologyReadStatus = "SERVICE_EXCEPTION:" + error.javaClass.simpleName
             reconnect()
             null
         }
