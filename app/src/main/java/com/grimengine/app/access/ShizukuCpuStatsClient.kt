@@ -34,6 +34,28 @@ class ShizukuCpuStatsClient(context: Context) {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             remote = null
+            synchronized(this@ShizukuCpuStatsClient) {
+                // Android has disconnected the UserService. Permit a fresh bind
+                // on the next telemetry poll instead of remaining stuck in a
+                // permanently "bind requested" state.
+                bindRequested = false
+            }
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            remote = null
+            synchronized(this@ShizukuCpuStatsClient) {
+                runCatching { Shizuku.unbindUserService(args, this, true) }
+                bindRequested = false
+            }
+        }
+
+        override fun onNullBinding(name: ComponentName?) {
+            remote = null
+            synchronized(this@ShizukuCpuStatsClient) {
+                runCatching { Shizuku.unbindUserService(args, this, true) }
+                bindRequested = false
+            }
         }
     }
 
@@ -64,16 +86,24 @@ class ShizukuCpuStatsClient(context: Context) {
     }
 
     suspend fun readProcStat(): String? = withContext(Dispatchers.IO) {
-        val service = remote ?: return@withContext null
+        val service = remote
+        if (service == null) {
+            bind()
+            return@withContext null
+        }
         try {
             val uid = service.getProcessUid()
             if (uid != 2000 && uid != 0) return@withContext null
             service.readProcStat().takeIf { it.startsWith("cpu ") && it.length <= 512 }
         } catch (_: RemoteException) {
             remote = null
+            synchronized(this@ShizukuCpuStatsClient) { bindRequested = false }
+            bind()
             null
         } catch (_: RuntimeException) {
             remote = null
+            synchronized(this@ShizukuCpuStatsClient) { bindRequested = false }
+            bind()
             null
         }
     }
@@ -107,5 +137,13 @@ class ShizukuCpuStatsClient(context: Context) {
         }
     }
 
-    fun isConnected(): Boolean = remote?.asBinder()?.pingBinder() == true
+    fun isConnected(): Boolean {
+        val connected = runCatching { remote?.asBinder()?.pingBinder() == true }.getOrDefault(false)
+        if (!connected) {
+            remote = null
+            synchronized(this) { bindRequested = false }
+            bind()
+        }
+        return connected
+    }
 }
