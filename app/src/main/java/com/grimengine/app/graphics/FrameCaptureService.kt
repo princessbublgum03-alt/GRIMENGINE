@@ -67,7 +67,7 @@ class FrameCaptureService : Service() {
                 if (image != null) {
                     frameCount++
                     if (frameCount % 120L == 0L) {
-                        DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "FRAME_CAPTURE", "Captured $frameCount frames at undefinedxundefined; processing backend not attached")
+                        DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "FRAME_CAPTURE", "Captured $frameCount frames at ${image.width}x${image.height}; processing backend not attached")
                     }
                     image.close()
                 }
@@ -102,7 +102,7 @@ class FrameCaptureService : Service() {
         projection = null
         DiagnosticsLogger.log(DiagnosticLevel.INFO, "FRAME_CAPTURE", "Capture stopped; frames acquired=$frameCount")
         frameCount = 0L
-        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     private fun notification(text: String): Notification {
@@ -111,14 +111,8 @@ class FrameCaptureService : Service() {
             val channel = NotificationChannel(channelId, "GRIMENGINE frame capture", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
-        return if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(this, channelId).setContentTitle("GRIMENGINE").setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_view).setOngoing(true).build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this).setContentTitle("GRIMENGINE").setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_menu_view).setOngoing(true).build()
-        }
+        return Notification.Builder(this, channelId).setContentTitle("GRIMENGINE").setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_view).setOngoing(true).build()
     }
 
     private fun updateNotification(text: String) {
