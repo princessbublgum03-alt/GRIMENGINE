@@ -427,6 +427,9 @@ private fun Dashboard(
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("MEMORY STATUS", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Text(memorySummary, color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("ANDROID MEMORY PRESSURE", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text(memoryPressureSummary, color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text("Uses ActivityManager.MemoryInfo and Android's own low-memory threshold. This is observation only: no RAM clearing, swap writes or process killing is performed automatically.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
                 Text("FLASH STORAGE CARE", color = Primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Text(storageSummary, color = Brass, fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 15.sp)
                 Text("LOW-WRITE POLICY: diagnostics stay in a bounded in-memory ring buffer; no periodic log files, cache churn, defragmentation or forced TRIM. Android manages flash translation, garbage collection and discard operations.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp)
@@ -514,7 +517,9 @@ private fun Dashboard(
                                 "cpu_frequency" to "${data.cpuFrequency.value} | ${data.cpuFrequency.state} | source=${data.cpuFrequency.source} | reason=${data.cpuFrequency.reason}",
                                 "gpu_frequency" to "${data.gpuFrequency.value} | ${data.gpuFrequency.state} | source=${data.gpuFrequency.source} | reason=${data.gpuFrequency.reason}",
                                 "telemetry_source" to data.sourceLabel,
-                                "battery_saver" to batterySaverEnabled.toString()
+                                "battery_saver" to batterySaverEnabled.toString(),
+                                "memory_summary" to memorySummary,
+                                "memory_pressure" to memoryPressureSummary
                             ),
                             access = linkedMapOf(
                                 "root_status" to "DISABLED_BY_PRODUCT_CONFIGURATION",
