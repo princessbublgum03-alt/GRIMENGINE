@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
                     snapshot = telemetry.snapshot(privilegedCpuSample)
                     if (privilegedCpuSample != null) {
                         DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "SHIZUKU_CPU", "Read aggregate CPU counters via UserService; serviceConnected=${shizukuCpuStatsClient.isConnected()}")
+                    } else {
+                        DiagnosticsLogger.log(DiagnosticLevel.WARN, "SHIZUKU_CPU", "CPU sample unavailable; reason=${shizukuCpuStatsClient.lastReadStatus}, serviceConnected=${shizukuCpuStatsClient.isConnected()}")
                     }
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
