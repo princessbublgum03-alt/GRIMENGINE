@@ -183,6 +183,7 @@ private fun Dashboard(
     onRequestShizukuAccess: () -> Unit,
 ) {
     val context = LocalContext.current
+    val gameScope = rememberCoroutineScope()
     var captureStatus by remember { mutableStateOf("IDLE · CONSENT REQUIRED") }
     val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
