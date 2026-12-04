@@ -104,6 +104,7 @@ private val Brass = Color(0xFFB39A6A)
 
 class MainActivity : ComponentActivity() {
     private val shizukuState = mutableStateOf(ShizukuAccessState())
+    private val uiVisible = mutableStateOf(false)
     private lateinit var shizukuAccessController: ShizukuAccessController
     private lateinit var shizukuCpuStatsClient: ShizukuCpuStatsClient
 
@@ -125,11 +126,15 @@ class MainActivity : ComponentActivity() {
             var adaptiveEnabled by remember { mutableStateOf(true) }
             val gameScope = rememberCoroutineScope()
             var batterySaverEnabled by remember { mutableStateOf(getSystemService(PowerManager::class.java)?.isPowerSaveMode == true) }
-            var memorySummary by remember { mutableStateOf(readMemorySummary(applicationContext)) }
+            var memorySummary by remember { mutableStateOf("CHECKING MEMORY · READ ONLY") }
+            var memoryPressureSummary by remember { mutableStateOf("MEMORY PRESSURE · UNKNOWN") }
             var storageSummary by remember { mutableStateOf("CHECKING STORAGE · READ ONLY") }
-            LaunchedEffect(Unit) {
+            LaunchedEffect(uiVisible.value) {
+                if (!uiVisible.value) return@LaunchedEffect
                 var lastStorageCheckMs = 0L
                 storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
+                memorySummary = withContext(Dispatchers.IO) { readMemorySummary(applicationContext) }
+                memoryPressureSummary = withContext(Dispatchers.IO) { MemoryPressureMonitor.inspect(applicationContext).summary() }
                 lastStorageCheckMs = System.currentTimeMillis()
                 while (true) {
                     delay(5_000)
@@ -147,7 +152,8 @@ class MainActivity : ComponentActivity() {
                     }
                     DiagnosticsLogger.log(DiagnosticLevel.DEBUG, "TELEMETRY", "battery=${snapshot.batteryLevel.display}[${snapshot.batteryLevel.state}], thermal=${snapshot.thermalStatus.display}[${snapshot.thermalStatus.state}], refresh=${snapshot.refreshRate.display}[${snapshot.refreshRate.state}], cpu=${snapshot.cpu.display}[${snapshot.cpu.state}], cpuFreq=${snapshot.cpuFrequency.display}[${snapshot.cpuFrequency.state}]")
                     batterySaverEnabled = getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-                    memorySummary = readMemorySummary(applicationContext)
+                    memorySummary = withContext(Dispatchers.IO) { readMemorySummary(applicationContext) }
+                    memoryPressureSummary = withContext(Dispatchers.IO) { MemoryPressureMonitor.inspect(applicationContext).summary() }
                     if (System.currentTimeMillis() - lastStorageCheckMs >= 60_000L) {
                         storageSummary = withContext(Dispatchers.IO) { readStorageSummary(applicationContext) }
                         lastStorageCheckMs = System.currentTimeMillis()
@@ -166,6 +172,7 @@ class MainActivity : ComponentActivity() {
                     shizuku = shizukuState.value,
                     batterySaverEnabled = batterySaverEnabled,
                     memorySummary = memorySummary,
+                    memoryPressureSummary = memoryPressureSummary,
                     storageSummary = storageSummary,
                     cpuClusterSummary = cpuClusterSummary,
                     onStopBackgroundApp = { packageName ->
@@ -181,10 +188,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        uiVisible.value = true
         shizukuAccessController.start()
     }
 
     override fun onStop() {
+        uiVisible.value = false
         shizukuCpuStatsClient.unbind()
         shizukuAccessController.stop()
         super.onStop()
@@ -200,6 +209,7 @@ private fun Dashboard(
     onAdaptiveToggle: () -> Unit,
     batterySaverEnabled: Boolean,
     memorySummary: String,
+    memoryPressureSummary: String,
     storageSummary: String,
     cpuClusterSummary: String,
     onStopBackgroundApp: (String) -> Unit,
