@@ -56,7 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-private data class InstalledGame(val label: String, val packageName: String, val icon: Bitmap)
+private data class InstalledGame(val label: String, val packageName: String, val icon: Bitmap, val isGame: Boolean)
 
 private fun loadInstalledGames(context: Context): List<InstalledGame> {
     val pm = context.packageManager
@@ -66,11 +66,12 @@ private fun loadInstalledGames(context: Context): List<InstalledGame> {
             val app = resolve.activityInfo?.applicationInfo ?: return@mapNotNull null
             val isGame = (app.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
                 app.category == ApplicationInfo.CATEGORY_GAME
-            if (!isGame || app.packageName == context.packageName) return@mapNotNull null
+            if (app.packageName == context.packageName) return@mapNotNull null
             runCatching {
                 InstalledGame(
                     label = resolve.loadLabel(pm).toString().ifBlank { app.packageName },
                     packageName = app.packageName,
+                    isGame = isGame,
                     icon = resolve.loadIcon(pm).let { drawable ->
                         val size = 96
                         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -83,7 +84,7 @@ private fun loadInstalledGames(context: Context): List<InstalledGame> {
             }.getOrNull()
         }
         .distinctBy { it.packageName }
-        .sortedBy { it.label.lowercase() }
+        .sortedWith(compareByDescending<InstalledGame> { it.isGame }.thenBy { it.label.lowercase() })
 }
 
 private val Bg = Color(0xFF111211)
@@ -449,7 +450,7 @@ private fun Dashboard(
                 Box {
                     Button(
                         onClick = { gamePickerExpanded = true },
-                        enabled = !gamesLoading && installedGames.isNotEmpty(),
+                        enabled = !gamesLoading && filteredGames.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Panel, contentColor = Primary)
                     ) {
@@ -471,7 +472,7 @@ private fun Dashboard(
                         onDismissRequest = { gamePickerExpanded = false },
                         modifier = Modifier.fillMaxWidth(.88f).heightIn(max = 360.dp).background(Panel)
                     ) {
-                        installedGames.forEach { game ->
+                        filteredGames.forEach { game ->
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -480,6 +481,7 @@ private fun Dashboard(
                                         Column {
                                             Text(game.label, color = Primary, fontSize = 11.sp)
                                             Text(game.packageName, color = Muted, fontSize = 8.sp, fontFamily = FontFamily.Monospace)
+                                            Text(if (game.isGame) "ANDROID GAME" else "LAUNCHABLE APP", color = Brass, fontSize = 7.sp, fontFamily = FontFamily.Monospace)
                                         }
                                     }
                                 },
