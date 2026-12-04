@@ -569,7 +569,7 @@ private fun adaptiveDecision(data: DeviceSnapshot, batterySaver: Boolean, enable
     val thermal = data.thermalStatus.value?.uppercase()
     val battery = data.batteryLevel.value
     val cpu = data.cpu.value?.toFloatOrNull()
-    if (thermal in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) return "THERMAL SAFETY GUARD" to "Thermal status is $thermal. Avoid additional workload; automatic clock or governor changes are not available."
+    if (thermal in setOf("SEVERE", "CRITICAL", "EMERGENCY", "SHUTDOWN")) return "THERMAL SAFETY GUARD" to if (battery != null && battery <= 15) "CRITICAL COMBINATION: thermal=$thermal and battery=${battery}%. Stop gaming, disconnect heavy workloads and let the device cool. GRIMENGINE cannot force hardware clock changes." else "Thermal status is $thermal. Stop gaming and avoid additional workload until the device cools. Automatic clock or governor changes are not available."
     if (batterySaver || (battery != null && battery <= 15)) return "POWER CONSERVATION GUARD" to if (batterySaver) "Android battery saver is active." else "Battery is at or below 15%."
     if (thermal == null || data.thermalStatus.state.name != "OBSERVED" || battery == null || data.batteryLevel.state.name != "OBSERVED") return "LIMITED — TELEMETRY INCOMPLETE" to "Thermal status or battery level is not verified. The controller will not infer a safe performance state."
     if (cpu != null && data.cpu.state.name == "OBSERVED" && cpu >= 85f) return "HIGH CPU LOAD" to "Observed CPU load is ${cpu.toInt()}%. Continue monitoring; no unsupported system tuning is attempted."
