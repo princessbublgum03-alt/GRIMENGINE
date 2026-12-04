@@ -3,8 +3,7 @@ package com.grimengine.app.access
 import android.os.Process
 import java.util.concurrent.TimeUnit
 
-/** Fixed-path Shizuku service: read-only CPU telemetry, bounded Game Mode,
- * and per-package ANGLE selection. No arbitrary commands are accepted. */
+/** Fixed-path Shizuku service: read-only CPU telemetry and per-package ANGLE selection. */
 class GrimCpuUserService : IGrimCpuService.Stub() {
     override fun readProcStat(): String {
         val file = java.io.File("/proc/stat")
@@ -17,17 +16,6 @@ class GrimCpuUserService : IGrimCpuService.Stub() {
     }
 
     override fun getProcessUid(): Int = Process.myUid()
-
-    override fun listGameModes(packageName: String): String {
-        validatePackageName(packageName)
-        return runCommand(listOf("/system/bin/cmd", "game", "list-modes", packageName))
-    }
-
-    override fun setGameMode(packageName: String, mode: Int): String {
-        validatePackageName(packageName)
-        require(mode in setOf(1, 2, 3)) { "GAME_MODE_NOT_ALLOWED" }
-        return runCommand(listOf("/system/bin/cmd", "game", "mode", mode.toString(), packageName))
-    }
 
     @Synchronized
     override fun inspectAngle(packageName: String): String {
