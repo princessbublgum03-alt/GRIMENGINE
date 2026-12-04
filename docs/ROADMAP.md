@@ -14,7 +14,9 @@
 - [x] Current display refresh rate from Display APIs
 - [x] Read-only aggregate CPU utilization from /proc/stat (initial sample reports unavailable)
 - [x] Read-only CPUFreq current-frequency discovery with unavailable fallback
+- [x] Generic GPU devfreq current-frequency reader (physical-device validation pending)
 - [x] CPU counter parsing and delta-calculation unit tests
+- [x] Unit tests for generic GPU devfreq name/frequency validation
 - [ ] Unit tests for remaining source/state mapping
 
 ## Phase 2 — capabilities
