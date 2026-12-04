@@ -25,7 +25,7 @@ class ShizukuCpuStatsClient(context: Context) {
         .daemon(false)
         .processNameSuffix("grim-cpu")
         .tag("grimengine-cpu-readonly")
-        .version(1)
+        .version(2)
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
