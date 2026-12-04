@@ -141,7 +141,6 @@ class MainActivity : ComponentActivity() {
                     onRequestShizukuAccess = { shizukuAccessController.requestPermission() },
                     onInspectGameModes = { packageName -> shizukuCpuStatsClient.listGameModes(packageName) },
                     onSetGameMode = { packageName, mode -> shizukuCpuStatsClient.setGameMode(packageName, mode) },
-                    onApplyAllCoreAffinity = { packageName -> shizukuCpuStatsClient.applyAllCoreAffinity(packageName) },
                     onInspectAngle = { packageName -> shizukuCpuStatsClient.inspectAngle(packageName) },
                     onSetAngleDriver = { packageName, driver -> shizukuCpuStatsClient.setAngleDriver(packageName, driver) }
                 )
@@ -272,7 +271,7 @@ private fun Dashboard(
                 Metric("GPU FREQUENCY", data.gpuFrequency.display, Modifier.weight(1f))
             }
             Text("GPU frequency is shown only when a GPU/Mali device advertises a valid current-frequency value through Linux devfreq. No vendor path or estimated clock is used.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
-            Text("CPU load is calculated from consecutive /proc/stat samples. When app access is blocked, a fixed-path read-only Shizuku UserService can provide the counters. CPU frequency is read from CPUFreq nodes; game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+            Text("CPU load is calculated from consecutive /proc/stat samples. Shizuku provides fixed-path telemetry and bounded per-game controls. CPU frequency is read from CPUFreq nodes; game FPS still requires a verified compositor source.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
 
             Section("03", "ACCESS")
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(5.dp)).border(1.dp, Line, RoundedCornerShape(5.dp)).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -304,7 +303,7 @@ private fun Dashboard(
                     )
                 }
                 Text(
-                    "A read-only Shizuku UserService may read only the fixed /proc/stat CPU counters. No arbitrary shell command or system setting is exposed.",
+                    "Shizuku UserService exposes fixed CPU telemetry, Android Game Mode and per-game ANGLE settings only. No arbitrary shell command is accepted.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
